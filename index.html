@@ -1538,10 +1538,20 @@ async function viewResults(id) {
   const msg = el('div', { class: 'muted' });
   const fileIn = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
   const readBtn = el('button', { class: 'btn pri block', onclick: () => fileIn.click() }, '📷 順位表の写真を読み込む');
+  // 名前の照合：完全一致 → よみの一致 → 異体字を同じ字として一致 → 姓だけ（名簿の中で1人に決まるときだけ）の順に探す
+  const VAR = { '髙': '高', '﨑': '崎', '嵜': '崎', '邊': '辺', '邉': '辺', '澤': '沢', '濱': '浜', '齋': '斎', '齊': '斎', '德': '徳', '國': '国', '廣': '広', '關': '関', '櫻': '桜', '龍': '竜', '惠': '恵', '壽': '寿', '嶋': '島' };
+  const vnorm = (t) => norm(t).replace(/./g, (c) => VAR[c] || c);
   const match = (row) => {
     const k = norm(row.name || '');
     if (!k) return null;
-    const hit = people.find((e) => norm(e.name) === k) || people.find((e) => norm((e.last_kana || '') + (e.first_kana || '')) === k);
+    const v = vnorm(row.name || '');
+    let hit = people.find((e) => norm(e.name) === k) || people.find((e) => norm((e.last_kana || '') + (e.first_kana || '')) === k)
+      || people.find((e) => vnorm(e.name) === v)
+      || people.find((e) => e.last_name && e.first_kana && v === vnorm(e.last_name) + norm(e.first_kana));  // 姓は漢字、名はかな／カナの表記
+    if (!hit) {
+      const sur = people.filter((e) => (e.last_name && vnorm(e.last_name) === v) || (e.last_kana && norm(e.last_kana) === k));
+      if (sur.length === 1) hit = sur[0];
+    }
     return hit ? hit.id : null;
   };
   fileIn.addEventListener('change', () => guard(async () => {
@@ -1557,18 +1567,24 @@ async function viewResults(id) {
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(readErr(j));
       preview = (j.data.rows || []).map((row) => ({ row, entryId: match(row) || '' }));
-      msg.textContent = `${preview.length}人分を読み取りました。名前の対応を確認して「反映する」を押してください。` + usageNote(j);
+      const unm = preview.filter((p) => !p.entryId).length;
+      msg.textContent = `${preview.length}行を読み取りました（名簿と照合できた行：${preview.length - unm}、できなかった行：${unm}）。名前の対応を確認して「反映する」を押してください。`
+        + (j.truncated ? '【注意】読み取りの途中で切れた可能性があります。成績表の最後の方の人が抜けていないか確認してください。' : '') + usageNote(j);
       draw();
     } catch (e) { msg.textContent = ''; throw e; } finally { readBtn.disabled = false; fileIn.value = ''; }
   }));
   const applyPreview = () => guard(async () => {
     const ok = preview.filter((p) => p.entryId);
+    const skipped = preview.length - ok.length;
+    const used = new Set(ok.map((p) => p.entryId));
+    const missing = people.filter((e) => !used.has(e.id));
+    if ((skipped || missing.length) && !confirm(`反映しない行が${skipped}行あります。成績表に行がなかった出席者が${missing.length}人います。\nこのまま反映しますか？（反映後も、手で直せます）`)) return;
     await Promise.all(ok.map(async (p) => {
       const e = people.find((x) => x.id === p.entryId);
       const patch = { gross: p.row.gross ?? null, net: p.row.net ?? null, result_rank: p.row.rank ?? null };
       must(await sb.from('entries').update(patch).eq('id', e.id)); Object.assign(e, patch);
     }));
-    toast(`${ok.length}人の成績を反映しました`);
+    toast(`${ok.length}人の成績を反映しました` + (skipped ? `（反映しなかった行：${skipped}行）` : ''));
     preview = null; msg.textContent = ''; draw();
   });
   const autoRank = () => guard(async () => {
@@ -1587,13 +1603,24 @@ async function viewResults(id) {
   function draw() {
     const nodes = [];
     if (preview) {
+      const used = new Map();
+      preview.forEach((p) => { if (p.entryId) used.set(p.entryId, (used.get(p.entryId) || 0) + 1); });
+      const unmatched = preview.filter((p) => !p.entryId).length;
+      const missing = people.filter((e) => !used.has(e.id));
       nodes.push(el('div', { class: 'card' }, el('strong', {}, '読み取り結果（反映前）'),
+        el('div', { style: 'margin-top:6px' }, `読み取った行：${preview.length}　照合できた行：${preview.length - unmatched}　`,
+          unmatched ? el('b', { style: 'color:#c62828' }, `照合できていない行：${unmatched}`) : el('span', { class: 'muted' }, '照合できていない行：0')),
+        missing.length ? el('div', { class: 'note', style: 'margin-top:6px' }, el('b', {}, `成績表に行がなかった出席者（${missing.length}人）：`), missing.map((e) => e.name).join('、'),
+          el('div', { class: 'muted', style: 'font-size:13px' }, '読み取れていない可能性があります。下の行の選び直しか、反映後に手で入力してください。')) : null,
         ...preview.map((p) => {
           const sel = el('select', {}, el('option', { value: '' }, '（反映しない）'),
             ...people.map((e) => el('option', { value: e.id }, e.name)));
-          sel.value = p.entryId; sel.addEventListener('change', () => { p.entryId = sel.value; });
+          sel.value = p.entryId; sel.addEventListener('change', () => { p.entryId = sel.value; draw(); });
+          const dup = p.entryId && used.get(p.entryId) > 1;
           return el('div', { style: 'padding:8px 0;border-bottom:1px solid var(--bd)' },
-            el('div', {}, el('b', {}, p.row.name), el('span', { class: 'muted' }, `　順位${p.row.rank ?? '-'}　グロス${p.row.gross ?? '-'}　ネット${p.row.net ?? '-'}`)), sel);
+            el('div', {}, el('b', {}, p.row.name), el('span', { class: 'muted' }, `　順位${p.row.rank ?? '-'}　グロス${p.row.gross ?? '-'}　ネット${p.row.net ?? '-'}`),
+              !p.entryId && el('span', { class: 'badge', style: 'margin-left:6px;background:#fde8e8;color:#c62828' }, '照合できません'),
+              dup && el('span', { class: 'badge', style: 'margin-left:6px;background:#fff3cd;color:#8a6d00' }, '同じ人に複数行')), sel);
         }),
         el('div', { class: 'row', style: 'margin-top:8px' },
           el('button', { class: 'btn pri', onclick: applyPreview }, '反映する'),

@@ -121,7 +121,7 @@ Deno.serve(async (req) => {
     }
     const usage = out.usage ?? {};
     if (logRow?.id) await admin.from('read_log').update({ input_tokens: usage.input_tokens ?? null, output_tokens: usage.output_tokens ?? null }).eq('id', logRow.id);
-    return json({ ok: true, data: tool.input, model, usage: { input: usage.input_tokens ?? null, output: usage.output_tokens ?? null }, quota: freeUsed === null ? null : { used: freeUsed + 1, limit: FREE_AI_LIMIT } });
+    return json({ ok: true, data: tool.input, truncated: out.stop_reason === 'max_tokens', model, usage: { input: usage.input_tokens ?? null, output: usage.output_tokens ?? null }, quota: freeUsed === null ? null : { used: freeUsed + 1, limit: FREE_AI_LIMIT } });
   } catch (e) {
     console.error('read-results error', e);
     return json({ error: 'server_error' }, 500);
