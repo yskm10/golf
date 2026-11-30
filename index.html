@@ -555,6 +555,7 @@ async function routeAdmin() {
   else if (a === 'event' && c === 'results') view = () => viewResults(b);
   else if (a === 'event' && c === 'awards') view = () => viewAwards(b);
   else if (a === 'event' && c === 'share') view = () => viewShare(b);
+  else if (a === 'event' && c === 'unanswered') view = () => viewUnanswered(b);
   else if (a === 'event' && b) view = () => viewEvent(b);
   else if (a === 'players' && b === 'import') { active = 'players'; view = viewImport; }
   else if (a === 'players') { active = 'players'; view = viewPlayers; }
@@ -784,6 +785,46 @@ async function viewEventForm(id) {
 }
 
 /* ====== コンペ詳細（出欠管理） ====== */
+// 出欠に追加。名簿を作り直して名簿とのつながりが切れた同名の出欠があれば、新しく作らず、その人につなぎ直す
+async function putEntryTo(sb, eventId, p, attendance) {
+  const ex = must(await sb.from('entries').select('id,name,player_id').eq('event_id', eventId));
+  const orphan = ex.find((e) => !e.player_id && norm(e.name) === norm(p.name));
+  const row = { player_id: p.id, name: p.name, last_name: p.last_name, first_name: p.first_name, last_kana: p.last_kana, first_kana: p.first_kana, attendance, approval: 'approved' };
+  if (orphan) must(await sb.from('entries').update(row).eq('id', orphan.id));
+  else must(await sb.from('entries').insert({ event_id: eventId, ...row, source: 'admin' }));
+}
+
+// 未回答の確認（名簿のうち、このコンペの出欠の回答（entries）がない人）。催促や、口頭で聞いた回答の代理入力に使う
+async function viewUnanswered(id) {
+  const sb = state.sb;
+  const [evR, enR, plR] = await Promise.all([
+    sb.from('events').select('*').eq('id', id).single(),
+    sb.from('entries').select('*').eq('event_id', id),
+    sb.from('players').select('*').order('kana', { ascending: true, nullsFirst: false }).order('name')
+  ]);
+  const ev = must(evR), entries = must(enR), players = must(plR);
+  const answeredIds = new Set(entries.map((e) => e.player_id).filter(Boolean));
+  const unanswered = players.filter((p) => !answeredIds.has(p.id));
+  const add = (p, attendance) => guard(async () => { await putEntryTo(sb, id, p, attendance); refresh(); });
+  return [
+    el('div', {},
+      el('h2', { style: 'margin-bottom:0' }, '未回答の確認'),
+      el('div', { class: 'muted' }, ev.name)),
+    el('div', { class: 'card' },
+      el('div', { class: 'row between' },
+        el('strong', {}, `未回答：${unanswered.length}人`),
+        unanswered.length ? el('button', { class: 'btn sm', onclick: () => copyText('【未回答の方】\n' + unanswered.map((p) => p.name).join('\n')) }, '名前をコピー') : null),
+      el('div', { class: 'muted', style: 'font-size:13px;margin-top:4px' },
+        '名簿のうち、このコンペの出欠の回答がまだない人です。名簿はチーム全体の名簿なので、今回の参加予定でない人も含まれます。'),
+      unanswered.length
+        ? unanswered.map((p) => el('div', { class: 'row between', style: 'padding:6px 0;border-top:1px solid var(--bd);margin-top:6px' },
+          el('div', { class: 'grow' }, p.name, ' ', sexDot(p.sex ?? sexFromTee(p.tee)), el('span', { class: 'muted' }, p.affiliation ? '　' + p.affiliation : '')),
+          el('button', { class: 'btn sm', onclick: () => add(p, 'join') }, '参加'),
+          el('button', { class: 'btn sm', onclick: () => add(p, 'absent') }, '欠席')))
+        : el('p', { class: 'muted' }, '未回答の人はいません'))
+  ];
+}
+
 async function viewEvent(id) {
   const sb = state.sb;
   const [evR, enR, plR, grR] = await Promise.all([
@@ -806,8 +847,6 @@ async function viewEvent(id) {
   const joined = approved.filter((e) => e.attendance === 'join');
   const absent = approved.filter((e) => e.attendance === 'absent');
   const cancelled = approved.filter((e) => e.attendance === 'cancelled');
-  const answeredIds = new Set(entries.map((e) => e.player_id).filter(Boolean));
-  const unanswered = players.filter((p) => !answeredIds.has(p.id));
   const partyJoin = joined.filter((e) => e.party === 'join').length;
   const formUrl = `${base()}?f=${ev.form_token}`;
   const closed = !ev.form_open || (ev.form_deadline && new Date(ev.form_deadline) <= new Date());
@@ -827,17 +866,7 @@ async function viewEvent(id) {
     refresh();
   });
   // 出欠に追加。名簿を作り直して名簿とのつながりが切れた同名の出欠があれば、新しく作らず、その人につなぎ直す
-  const putEntry = async (p, attendance) => {
-    const ex = must(await sb.from('entries').select('id,name,player_id').eq('event_id', id));
-    const orphan = ex.find((e) => !e.player_id && norm(e.name) === norm(p.name));
-    const row = { player_id: p.id, name: p.name, last_name: p.last_name, first_name: p.first_name, last_kana: p.last_kana, first_kana: p.first_kana, attendance, approval: 'approved' };
-    if (orphan) must(await sb.from('entries').update(row).eq('id', orphan.id));
-    else must(await sb.from('entries').insert({ event_id: id, ...row, source: 'admin' }));
-  };
-  const addEntry = (p, attendance) => guard(async () => {
-    await putEntry(p, attendance);
-    refresh();
-  });
+  const putEntry = (p, attendance) => putEntryTo(sb, id, p, attendance);
 
   const entryRow = (e) => {
     const f = eff(e);
@@ -871,17 +900,6 @@ async function viewEvent(id) {
         })
       }, '名簿に追加して承認'),
       el('button', { class: 'btn sm bad', onclick: () => delEntry(e) }, '却下')));
-
-  const unansweredCard = unanswered.length ? el('div', { class: 'card' },
-    el('div', { class: 'row between' },
-      el('strong', {}, `未回答（名簿の ${unanswered.length}人）`),
-      el('button', {
-        class: 'btn sm', onclick: () => copyText('【未回答の方】\n' + unanswered.map((p) => p.name).join('\n'))
-      }, '名前をコピー')),
-    unanswered.map((p) => el('div', { class: 'row between', style: 'padding:6px 0;border-top:1px solid var(--bd);margin-top:6px' },
-      el('div', { class: 'grow' }, p.name, ' ', sexDot(p.sex ?? sexFromTee(p.tee)), el('span', { class: 'muted' }, p.affiliation ? '　' + p.affiliation : '')),
-      el('button', { class: 'btn sm', onclick: () => addEntry(p, 'join') }, '参加'),
-      el('button', { class: 'btn sm', onclick: () => addEntry(p, 'absent') }, '欠席')))) : null;
 
   // 名簿にない人を幹事が追加
   const nm2 = nameInputs('', '', '', '');
@@ -1052,13 +1070,11 @@ async function viewEvent(id) {
         el('h2', { style: 'margin-bottom:0' }, ev.name),
         el('div', { class: 'muted' }, fmtDate(ev.event_date) + (ev.course_name ? ' ・ ' + ev.course_name : ''))),
       el('a', { class: 'btn sm', href: `#/event/${id}/edit` }, '編集')),
-    el('div', { class: 'stats', style: 'margin-top:10px' },
+    el('div', { class: 'stats', style: `margin-top:10px;grid-template-columns:repeat(${ev.has_party ? 4 : 3},1fr)` },
       el('div', {}, el('b', {}, joined.length), el('span', {}, '参加')),
       el('div', {}, el('b', {}, absent.length + cancelled.length), el('span', {}, '欠席')),
-      el('div', {}, el('b', {}, unanswered.length), el('span', {}, '未回答')),
-      ev.has_party
-        ? el('div', {}, el('b', {}, partyJoin), el('span', {}, '打上げ'))
-        : el('div', {}, el('b', {}, pending.length), el('span', {}, '承認待ち'))),
+      ev.has_party && el('div', {}, el('b', {}, partyJoin), el('span', {}, '打上げ')),
+      el('div', {}, el('b', {}, pending.length), el('span', {}, '承認待ち'))),
     el('a', { class: 'btn pri block', style: 'margin-top:10px', href: `#/event/${id}/groups` }, `👥 組分けする（参加${joined.length}人・枠${slots.length}組）`),
     el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/special` }, '🎯 ニアピン・ドラコン'),
     el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/collect` }, '💴 集金チェック'),
@@ -1076,6 +1092,7 @@ async function viewEvent(id) {
       el('div', { class: 'row', style: 'margin-top:8px' },
         el('button', { class: 'btn sm pri', onclick: () => copyText(sendText) }, 'LINE用の案内文をコピー'),
         el('button', { class: 'btn sm', onclick: () => copyText(formUrl) }, 'URLだけコピー'),
+        el('a', { class: 'btn sm', href: `#/event/${id}/unanswered` }, '未回答を確認する'),
         el('button', {
           class: 'btn sm', onclick: () => guard(async () => {
             must(await sb.from('events').update({ form_open: !ev.form_open }).eq('id', id));
@@ -1094,7 +1111,6 @@ async function viewEvent(id) {
     pending.map(pendingCard),
     el('h3', {}, `参加（${joined.length}）`),
     joined.length ? joined.map(entryRow) : el('p', { class: 'muted' }, 'まだ参加者がいません'),
-    unansweredCard,
     addNew,
     (absent.length + cancelled.length) > 0 && el('details', {},
       el('summary', {}, `欠席・キャンセル（${absent.length + cancelled.length}）`),
