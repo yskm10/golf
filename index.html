@@ -1235,7 +1235,7 @@ async function viewImport() {
   });
   return [
     el('h2', {}, '名簿をまとめて追加'),
-    el('p', { class: 'muted' }, 'Excelからコピーして貼り付けてもOK。姓と名は必須、よみ・平均スコア・所属・性別（男／女）は省略できます（順番はそのまま。平均スコアが不明なら空欄か0）。すでに名簿にある同じ姓名の人は飛ばします。'),
+    el('p', { class: 'muted' }, 'Excelからコピーして貼り付けてもOK。姓と名は必須（「森　雄介」のように、空白で区切ってもOK）、よみ・平均スコア・所属・性別（男／女）は省略できます（順番はそのまま。平均スコアが不明なら空欄か0）。すでに名簿にある同じ姓名の人は飛ばします。'),
     ta,
     el('p', {}, el('button', {
       class: 'btn pri block', onclick: () => guard(async () => {
@@ -1244,11 +1244,13 @@ async function viewImport() {
         const rows = [];
         let skipped = 0;
         let bad = 0;
+        const badLines = [];
         for (const line of ta.value.split(/\r?\n/)) {
-          const cols = line.split(/[\t,，、]/).map((s) => s.trim());
+          // タブ・カンマ区切りがなければ、空白（全角・半角）で区切る（「森　雄介」のような貼り付けに対応）
+          const cols = line.trim().split(/[\t,，、]/.test(line) ? /[\t,，、]/ : /[\s\u3000]+/).map((s) => s.trim());
           if (!cols[0]) continue;
           if (cols[0] === '姓') continue;
-          if (!cols[1]) { bad++; continue; }
+          if (!cols[1]) { bad++; if (badLines.length < 3) badLines.push(line.trim()); continue; }
           const key = (noSpace(cols[0]) + noSpace(cols[1])).toLowerCase();
           if (seen.has(key)) { skipped++; continue; }
           seen.add(key);
@@ -1260,9 +1262,9 @@ async function viewImport() {
             affiliation: strOrNull(cols[5]), sex: sexFromText(cols[6])
           });
         }
-        if (!rows.length) return toast(bad ? '姓と名の両方が必要です（名が空の行があります）' : (skipped ? '新しく追加する人がいません' : '取り込む行がありません'));
+        if (!rows.length) return toast(bad ? `姓と名の両方が必要です（名が空の行：${badLines.join('、')}）` : (skipped ? '新しく追加する人がいません' : '取り込む行がありません'));
         must(await state.sb.from('players').insert(rows));
-        toast(`${rows.length}人追加しました` + (skipped ? `（${skipped}人は登録済みのため飛ばしました）` : '') + (bad ? `（${bad}行は名が空のため飛ばしました）` : ''));
+        toast(`${rows.length}人追加しました` + (skipped ? `（${skipped}人は登録済みのため飛ばしました）` : '') + (bad ? `（名が空のため飛ばした行：${badLines.join('、')}${bad > badLines.length ? ' ほか' : ''}）` : ''));
         location.hash = '#/players';
       })
     }, '取り込む')),
