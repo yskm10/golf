@@ -199,6 +199,12 @@ function fmtDate(s) {
   const dt = new Date(y, m - 1, d);
   return `${y}/${m}/${d}(${'日月火水木金土'[dt.getDay()]})`;
 }
+// 表彰式・打上げの会場の表示用の文章（会場の種別とメモ）。未設定なら空文字
+function partyPlaceText(place, note) {
+  const base = place === 'course' ? 'ゴルフ場のクラブハウスで' : place === 'other' ? '別会場で' : '';
+  const n = (note || '').trim();
+  return base ? base + (n ? `（${n}）` : '') : n;
+}
 function fmtDateTime(iso) {
   const d = new Date(iso);
   const p = (n) => String(n).padStart(2, '0');
@@ -648,6 +654,11 @@ async function viewEventForm(id) {
   const readBtn = el('button', { class: 'btn block', type: 'button', onclick: () => fileIn.click() }, '📷 予約画面のスクショから読み取る');
   const notesLine = el('textarea', { value: ev.notes_line || '', placeholder: '出欠のLINE案内文に入れる注意事項（例：支払いはクレジットのみ／セルフバッグ持込禁止）' });
   const party = el('input', { type: 'checkbox', checked: ev.has_party });
+  const partyPlace = el('select', {}, el('option', { value: '' }, '会場：未定'), el('option', { value: 'course' }, 'ゴルフ場（クラブハウス）で'), el('option', { value: 'other' }, '別会場で'));
+  partyPlace.value = ev.party_place || '';
+  const partyNote = el('input', { value: ev.party_note || '', placeholder: '例：○○店 18:00〜（店名・時間など）' });
+  const partyDetail = el('div', { hidden: !ev.has_party }, partyPlace, partyNote);
+  party.addEventListener('change', () => { partyDetail.hidden = !party.checked; });
   const deadline = el('input', { type: 'datetime-local', value: toLocalInput(ev.form_deadline) });
   function applyBooking(d) {
     const fill = (input, v) => { if (v != null && v !== '') input.value = v; };
@@ -737,6 +748,7 @@ async function viewEventForm(id) {
       el('label', {}, '特記事項（幹事用）'), notesAdmin,
       el('label', {}, '特記事項（LINEの案内文に入れる）'), notesLine, candBox,
       el('label', { class: 'chk' }, party, '表彰式・打上げあり（出欠フォームで参加可否を聞く）'),
+      partyDetail,
       el('label', {}, '出欠の締切（空欄なら締切なし）'), deadline,
       el('p', { class: 'muted' }, 'スタート時間の枠は、コンペを作ったあとに、コンペ画面で登録します。ニアピン・ドラコンのホールは当日に入力できるようにします（後のステップで追加）。')),
     el('button', {
@@ -757,6 +769,8 @@ async function viewEventForm(id) {
           notes_admin: strOrNull(notesAdmin.value),
           notes_line: strOrNull(notesLine.value),
           has_party: party.checked,
+          party_place: party.checked ? partyPlace.value || null : null,
+          party_note: party.checked ? strOrNull(partyNote.value) : null,
           form_deadline: deadline.value ? new Date(deadline.value).toISOString() : null
         };
         if (id) {
@@ -949,6 +963,7 @@ async function viewEvent(id) {
     times.length ? `スタート：${noZero(times[0])}〜${noZero(times[times.length - 1])}（組は後日お知らせ）` : null,
     ...feeLines,
     ev.includes ? '料金に含まれるもの：' + ev.includes : null,
+    ev.has_party && partyPlaceText(ev.party_place, ev.party_note) ? '表彰式・打上げ：' + partyPlaceText(ev.party_place, ev.party_note) : null,
     '',
     '出欠のご回答をお願いします🙏',
     formUrl,
@@ -2721,7 +2736,9 @@ async function renderForm(token, editing = false) {
       drawAtt();
     }, true));
   }
-  partyBox.append(el('label', {}, '表彰式・打上げ'), partyWrap);
+  partyBox.append(el('label', {}, '表彰式・打上げ'),
+    partyPlaceText(ev.party_place, ev.party_note) ? el('div', { class: 'muted', style: 'margin-bottom:6px' }, partyPlaceText(ev.party_place, ev.party_note)) : null,
+    partyWrap);
 
   submit.addEventListener('click', () => guard(async () => {
     if (!noSpace(newNm.l.value) || !noSpace(newNm.f.value)) return toast('姓と名を入力してください');
@@ -2768,6 +2785,7 @@ async function renderForm(token, editing = false) {
     el('main', {},
       el('div', { class: 'card' },
         el('strong', {}, fmtDate(ev.event_date) + (ev.course_name ? ' ' + ev.course_name : '')),
+        ev.has_party && partyPlaceText(ev.party_place, ev.party_note) ? el('div', { class: 'muted' }, '表彰式・打上げ：' + partyPlaceText(ev.party_place, ev.party_note)) : null,
         ev.form_deadline && el('div', { class: 'muted' }, '回答の締切：' + fmtDateTime(ev.form_deadline))),
       el('div', { class: 'card' },
         newNm.node,
