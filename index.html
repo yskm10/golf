@@ -199,6 +199,13 @@ function fmtDate(s) {
   const dt = new Date(y, m - 1, d);
   return `${y}/${m}/${d}(${'日月火水木金土'[dt.getDay()]})`;
 }
+// 日程調整中のコンペは「日程調整中」、決まったコンペは日付で表示
+const dateLabel = (ev) => (ev.date_poll ? '日程調整中' : fmtDate(ev.event_date));
+// 候補日の表示（短め）
+function fmtDateShort(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return `${m}/${d}(${'日月火水木金土'[new Date(y, m - 1, d).getDay()]})`;
+}
 // 表彰式・打上げの会場の表示用の文章（会場の種別とメモ）。未設定なら空文字
 function partyPlaceText(place, note) {
   const base = place === 'course' ? 'ゴルフ場のクラブハウスで' : place === 'other' ? '別会場で' : '';
@@ -598,7 +605,7 @@ async function viewEvents() {
     evs.length
       ? evs.map((e) => el('a', { class: 'card link', href: '#/event/' + e.id },
         el('strong', {}, e.name),
-        el('div', { class: 'muted' }, fmtDate(e.event_date) + (e.course_name ? ' ・ ' + e.course_name : ''))))
+        el('div', { class: 'muted' }, dateLabel(e) + (e.course_name ? ' ・ ' + e.course_name : ''))))
       : el('p', { class: 'muted' }, 'まだコンペがありません。「新規作成」から始めましょう。')
   ];
 }
@@ -622,6 +629,29 @@ async function viewEventForm(id) {
     : { name: '', event_date: '', course_name: '', group_count_hint: '', has_party: false, form_deadline: null, fee_per_person: '', compe_fee: '', includes: '', payment_note: 'スタート前に現金で受付へ', playfee_by_self: true, small_group_fee: '', cancel_policy: '', notes_admin: '', notes_line: '' };
   const name = el('input', { value: ev.name, placeholder: '例：第12回 秋季コンペ' });
   const date = el('input', { type: 'date', value: ev.event_date || '' });
+  // 日程調整（候補日）：日程・ゴルフ場が未定のとき、候補日に○△×で答えてもらう
+  const poll = el('input', { type: 'checkbox', checked: !!ev.date_poll });
+  const existingDates = id ? must(await state.sb.from('event_dates').select('*').eq('event_id', id).order('date')) : [];
+  let candDates = existingDates.map((d) => ({ id: d.id, date: d.date }));
+  const candWrap = el('div', {});
+  const pollBox = el('div', { hidden: !ev.date_poll });
+  const drawCands = () => {
+    candWrap.replaceChildren(...candDates.map((c, i) => {
+      const inp = el('input', { type: 'date', value: c.date || '' });
+      inp.addEventListener('change', () => { c.date = inp.value; });
+      return el('div', { class: 'row', style: 'margin:4px 0' }, el('div', { class: 'grow' }, inp),
+        el('button', { class: 'btn sm bad', type: 'button', onclick: () => { candDates.splice(i, 1); drawCands(); } }, '削除'));
+    }));
+  };
+  pollBox.append(el('div', { class: 'muted', style: 'font-size:13px' }, '候補日を入れてください（2日以上）。参加者は、各日に ○（行ける）／△（未定）／×（行けない）で答えます。日程が決まったら、コンペの画面から「この日に決める」を押します。'),
+    candWrap, el('button', { class: 'btn sm', type: 'button', onclick: () => { candDates.push({ id: null, date: '' }); drawCands(); } }, '＋ 候補日を追加'));
+  if (poll.checked && !candDates.length) candDates.push({ id: null, date: '' }, { id: null, date: '' });
+  drawCands();
+  const dateRow = el('div', { hidden: poll.checked }, el('label', {}, '開催日'), date);
+  poll.addEventListener('change', () => {
+    pollBox.hidden = !poll.checked; dateRow.hidden = poll.checked;
+    if (poll.checked && !candDates.length) { candDates.push({ id: null, date: '' }, { id: null, date: '' }); drawCands(); }
+  });
   const course = el('input', { value: ev.course_name || '', placeholder: 'ゴルフ場名' });
   const groups = el('input', { type: 'number', inputmode: 'numeric', value: ev.group_count_hint ?? '', placeholder: '空欄でOK' });
   const fee = el('input', { type: 'number', inputmode: 'numeric', value: ev.fee_per_person ?? '', placeholder: '例：10750' });
@@ -735,7 +765,8 @@ async function viewEventForm(id) {
         el('p', { class: 'muted' }, '予約確認画面のスクショを何枚でも選べます（8枚まで）。読み取った内容は入力欄に入るだけで、保存は「保存」を押したときです。'),
         el('label', {}, 'または、文章を貼り付けて読み取る'), pasteIn, el('p', {}, pasteBtn), modelPicker('booking')),
       el('label', {}, 'コンペ名'), name,
-      el('label', {}, '開催日'), date,
+      el('label', { class: 'chk' }, poll, '日程・ゴルフ場が未定（候補日で参加者に調整してもらう）'),
+      pollBox, dateRow,
       el('label', {}, 'ゴルフ場'), course,
       el('label', {}, '組数の目安'), groups,
       el('label', {}, 'プレーフィー（1人あたり・円）'), fee,
@@ -754,9 +785,15 @@ async function viewEventForm(id) {
     el('button', {
       class: 'btn pri block', onclick: () => guard(async () => {
         if (!name.value.trim()) return toast('コンペ名を入力してください');
+        const cands = candDates.filter((c) => c.date);
+        if (poll.checked) {
+          if (cands.length < 2) return toast('候補日を2日以上入れてください');
+          if (new Set(cands.map((c) => c.date)).size !== cands.length) return toast('同じ日が重複しています');
+        }
         const payload = {
           name: name.value.trim(),
-          event_date: date.value || null,
+          event_date: poll.checked ? null : (date.value || null),
+          date_poll: poll.checked,
           course_name: strOrNull(course.value),
           group_count_hint: numOrNull(groups.value),
           compe_fee: numOrNull(compeFee.value),
@@ -773,12 +810,24 @@ async function viewEventForm(id) {
           party_note: party.checked ? strOrNull(partyNote.value) : null,
           form_deadline: deadline.value ? new Date(deadline.value).toISOString() : null
         };
+        const saveDates = async (eventId) => {
+          if (!poll.checked) return;
+          const keep = new Set(cands.filter((c) => c.id).map((c) => c.id));
+          const remove = existingDates.filter((d) => !keep.has(d.id));
+          if (remove.length) must(await state.sb.from('event_dates').delete().in('id', remove.map((d) => d.id)));
+          for (const c of cands.filter((x) => x.id)) must(await state.sb.from('event_dates').update({ date: c.date }).eq('id', c.id));
+          const added = cands.filter((c) => !c.id).map((c) => ({ event_id: eventId, date: c.date }));
+          if (added.length) must(await state.sb.from('event_dates').insert(added));
+        };
         if (id) {
+          if (poll.checked && existingDates.some((d) => !cands.find((c) => c.id === d.id)) && !confirm('削除した候補日への回答も消えます。よろしいですか？')) return;
           must(await state.sb.from('events').update(payload).eq('id', id));
+          await saveDates(id);
           location.hash = '#/event/' + id;
         } else {
           payload.team_id = state.team.id;
           const row = must(await state.sb.from('events').insert(payload).select().single());
+          await saveDates(row.id);
           if (pendingSlots && pendingSlots.length) {
             must(await state.sb.from('groups').insert(pendingSlots.map((x, i) => ({
               event_id: row.id, group_no: i + 1, start_time: x.time, start_course: x.course }))));
@@ -851,6 +900,16 @@ async function viewEvent(id) {
   const slots = must(grR);
   const entries = must(enR);
   const players = must(plR);
+  // 日程調整：候補日と、各人の○△×
+  const dates = must(await sb.from('event_dates').select('*').eq('event_id', id).order('date'));
+  const avail = dates.length && entries.length ? must(await sb.from('entry_availability').select('*').in('entry_id', entries.map((e) => e.id))) : [];
+  const availBy = new Map();
+  avail.forEach((a) => { if (!availBy.has(a.entry_id)) availBy.set(a.entry_id, {}); availBy.get(a.entry_id)[a.date_id] = a.answer; });
+  const SYM = { o: '○', t: '△', x: '×' };
+  const availLine = (e) => {
+    const a = availBy.get(e.id);
+    return a && dates.length ? dates.map((d) => `${fmtDateShort(d.date)} ${SYM[a[d.id]] || '－'}`).join('　') : '';
+  };
   const pById = new Map(players.map((p) => [p.id, p]));
   const eff = (e) => {
     const p = pById.get(e.player_id) || {};
@@ -891,6 +950,7 @@ async function viewEvent(id) {
         el('button', { class: 'btn sm bad', onclick: () => delEntry(e) }, '削除')),
       el('div', { class: 'muted' }, [f.aff, f.avg != null ? `平均${f.avg}` : '平均未入力'].filter(Boolean).join(' ・ ')),
       e.note && el('div', { class: 'note' }, '💬 ' + e.note),
+      availLine(e) ? el('div', { class: 'muted', style: 'font-size:13px' }, '日程調整：' + availLine(e) + (e.attendance === 'pending' ? '（未確定）' : '')) : null,
       seg([['join', '参加'], ['absent', '欠席'], ['cancelled', '当日キャンセル']], e.attendance, (v) => setAtt(e, v)),
       ev.has_party && seg([['join', '打上げ○'], ['absent', '打上げ×'], ['', '未回答']], e.party || '', (v) => setParty(e, v)));
   };
@@ -901,8 +961,8 @@ async function viewEvent(id) {
       (e.last_kana || e.first_kana) ? 'よみ：' + (e.last_kana || '') + (e.first_kana || '') : null,
       e.affiliation, e.avg_score != null ? `平均${e.avg_score}` : null,
       e.sex ? (e.sex === 'F' ? '女性' : '男性') : null,
-      '回答：' + (e.attendance === 'join' ? '参加' : '欠席'),
-      ev.has_party && e.attendance === 'join' ? '打上げ：' + ({ join: '参加', absent: '欠席' }[e.party] || '未回答') : null
+      '回答：' + ({ join: '参加', pending: '日程調整（未確定）' }[e.attendance] || '欠席'),
+      ev.has_party && (e.attendance === 'join' || e.attendance === 'pending') ? '打上げ：' + ({ join: '参加', absent: '欠席' }[e.party] || '未回答') : null
     ].filter(Boolean).join(' ・ ')),
     e.note && el('div', { class: 'note' }, '💬 ' + e.note),
     el('div', { class: 'row', style: 'margin-top:8px' },
@@ -942,6 +1002,44 @@ async function viewEvent(id) {
         })
       }, '名簿に追加して参加にする'))));
 
+  // 日程の決定：決めた日の回答で、調整中の人を振り分ける（○→参加、×→欠席、△→未確定のまま。幹事が確認する）
+  const decideDate = (d) => guard(async () => {
+    if (!confirm(`${fmtDate(d.date)} に決定します。\n調整中の回答は、その日の答えで振り分けます（○＝参加、×＝欠席、△＝幹事が確認）。\nよろしいですか？`)) return;
+    must(await sb.from('events').update({ event_date: d.date, date_poll: false }).eq('id', id));
+    await Promise.all(entries.filter((e) => e.attendance === 'pending').map((e) => {
+      const a = (availBy.get(e.id) || {})[d.id];
+      const v = a === 'o' ? 'join' : a === 'x' ? 'absent' : null;
+      return v ? sb.from('entries').update({ attendance: v }).eq('id', e.id).then((r) => must(r)) : null;
+    }));
+    toast(`${fmtDate(d.date)} に決めました`);
+    refresh();
+  });
+  const pollCard = ev.date_poll ? (() => {
+    const cnt = (d, k) => entries.filter((e) => (availBy.get(e.id) || {})[d.id] === k).length;
+    const th = 'padding:4px 6px;border-bottom:1px solid var(--bd);white-space:nowrap;text-align:center';
+    return el('div', { class: 'card' },
+      el('strong', {}, '日程調整（候補日への回答）'),
+      el('div', { class: 'muted', style: 'font-size:13px;margin-top:4px' }, `回答：${entries.length}人。日程を決めると、決めた日の回答で、参加・欠席に振り分けます（△の人は、あとで確認）。`),
+      dates.length ? el('div', { style: 'overflow-x:auto;margin-top:8px' }, el('table', { style: 'border-collapse:collapse;width:100%;font-size:14px' },
+        el('tr', {}, el('th', { style: th + ';text-align:left' }, '名前'), ...dates.map((d) => el('th', { style: th }, fmtDateShort(d.date)))),
+        ...entries.map((e) => el('tr', {}, el('td', { style: th + ';text-align:left' }, e.name),
+          ...dates.map((d) => el('td', { style: th }, SYM[(availBy.get(e.id) || {})[d.id]] || '－')))),
+        el('tr', { style: 'font-weight:700' }, el('td', { style: th + ';text-align:left' }, '○の人数'), ...dates.map((d) => el('td', { style: th }, cnt(d, 'o')))),
+        el('tr', {}, el('td', { style: th + ';text-align:left' }, '△の人数'), ...dates.map((d) => el('td', { style: th }, cnt(d, 't')))),
+        el('tr', {}, el('td', { style: th + ';text-align:left' }, '組数の目安'), ...dates.map((d) => el('td', { style: th }, `${Math.ceil(cnt(d, 'o') / 4)}〜${Math.ceil((cnt(d, 'o') + cnt(d, 't')) / 4)}組`))),
+        el('tr', {}, el('td', { style: th + ';text-align:left' }, ''), ...dates.map((d) => el('td', { style: th }, el('button', { class: 'btn sm pri', onclick: () => decideDate(d) }, '決める')))))) : el('p', { class: 'muted' }, '候補日がありません。「編集」から追加してください。'),
+      el('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' }, '組数の目安：○の人だけ〜○と△の人まで、4人1組で数えた組数。'));
+  })() : null;
+  // 日程が決まったあとに残る「△（未確定）」の人
+  const undecided = !ev.date_poll ? entries.filter((e) => e.attendance === 'pending' && e.approval === 'approved') : [];
+  const undecidedCard = undecided.length ? el('div', { class: 'card', style: 'border-color:#d9822b' },
+    el('strong', {}, `△の回答（要確認）${undecided.length}人`),
+    el('div', { class: 'muted', style: 'font-size:13px' }, '日程調整で、決めた日が△だった人です。確認して、参加か欠席を選んでください。'),
+    undecided.map((e) => el('div', { class: 'row between', style: 'padding:6px 0;border-top:1px solid var(--bd);margin-top:6px' },
+      el('div', { class: 'grow' }, e.name, el('div', { class: 'muted', style: 'font-size:12px' }, availLine(e))),
+      el('button', { class: 'btn sm', onclick: () => setAtt(e, 'join') }, '参加'),
+      el('button', { class: 'btn sm', onclick: () => setAtt(e, 'absent') }, '欠席')))) : null;
+
   const noZero = (t) => String(t).replace(/^0/, '');
   const times = slots.map((g) => hhmm(g.start_time)).filter(Boolean).sort();
   const totalFee = (ev.fee_per_person || 0) + (ev.compe_fee || 0);
@@ -957,7 +1055,18 @@ async function viewEvent(id) {
     if (hasPlay) feeLines.push(bySelfL ? `プレーフィー：${num(ev.fee_per_person)}円（各自ゴルフ場で精算）`
       : `参加費：${num(ev.fee_per_person)}円` + (ev.payment_note ? `（${ev.payment_note}）` : ''));
   }
-  const lineText = [
+  const lineText = ev.date_poll ? [
+    `【${ev.name}】`,
+    '日程とゴルフ場は、みなさんの都合を聞いてから決めます。',
+    '候補日：',
+    ...dates.map((d) => '・' + fmtDateShort(d.date)),
+    ev.has_party && partyPlaceText(ev.party_place, ev.party_note) ? '表彰式・打上げ：' + partyPlaceText(ev.party_place, ev.party_note) : null,
+    '',
+    '各日について、○（行ける）／△（未定）／×（行けない）を教えてください🙏',
+    formUrl,
+    ev.form_deadline ? '締切：' + fmtDateTime(ev.form_deadline) : null,
+    ev.notes_line ? '\n' + ev.notes_line : null
+  ].filter((x) => x !== null && x !== undefined).join('\n') : [
     `【${ev.name}】`,
     fmtDate(ev.event_date) + (ev.course_name ? ' ' + ev.course_name : ''),
     times.length ? `スタート：${noZero(times[0])}〜${noZero(times[times.length - 1])}（組は後日お知らせ）` : null,
@@ -1083,19 +1192,30 @@ async function viewEvent(id) {
     el('div', { class: 'row between' },
       el('div', {},
         el('h2', { style: 'margin-bottom:0' }, ev.name),
-        el('div', { class: 'muted' }, fmtDate(ev.event_date) + (ev.course_name ? ' ・ ' + ev.course_name : ''))),
+        el('div', { class: 'muted' }, dateLabel(ev) + (ev.course_name ? ' ・ ' + ev.course_name : ''))),
       el('a', { class: 'btn sm', href: `#/event/${id}/edit` }, '編集')),
-    el('div', { class: 'stats', style: `margin-top:10px;grid-template-columns:repeat(${ev.has_party ? 4 : 3},1fr)` },
-      el('div', {}, el('b', {}, joined.length), el('span', {}, '参加')),
-      el('div', {}, el('b', {}, absent.length + cancelled.length), el('span', {}, '欠席')),
-      ev.has_party && el('div', {}, el('b', {}, partyJoin), el('span', {}, '打上げ')),
-      el('div', {}, el('b', {}, pending.length), el('span', {}, '承認待ち'))),
-    el('a', { class: 'btn pri block', style: 'margin-top:10px', href: `#/event/${id}/groups` }, `👥 組分けする（参加${joined.length}人・枠${slots.length}組）`),
-    el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/special` }, '🎯 ニアピン・ドラコン'),
-    el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/collect` }, '💴 集金チェック'),
-    el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/results` }, '📊 成績・順位'),
-    el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/awards` }, '🎁 賞・商品'),
-    el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/share` }, '📨 結果をLINEで送る'),
+    ev.date_poll
+      ? el('div', { class: 'stats', style: 'margin-top:10px;grid-template-columns:repeat(3,1fr)' },
+        el('div', {}, el('b', {}, entries.length), el('span', {}, '回答')),
+        el('div', {}, el('b', {}, dates.length), el('span', {}, '候補日')),
+        el('div', {}, el('b', {}, pending.length), el('span', {}, '承認待ち')))
+      : el('div', { class: 'stats', style: `margin-top:10px;grid-template-columns:repeat(${ev.has_party ? 4 : 3},1fr)` },
+        el('div', {}, el('b', {}, joined.length), el('span', {}, '参加')),
+        el('div', {}, el('b', {}, absent.length + cancelled.length), el('span', {}, '欠席')),
+        ev.has_party && el('div', {}, el('b', {}, partyJoin), el('span', {}, '打上げ')),
+        el('div', {}, el('b', {}, pending.length), el('span', {}, '承認待ち'))),
+    pollCard,
+    undecidedCard,
+    ev.date_poll
+      ? el('div', { class: 'muted', style: 'margin-top:10px' }, '組分け・集金・成績などは、日程を決めたあとに使えます。')
+      : [
+        el('a', { class: 'btn pri block', style: 'margin-top:10px', href: `#/event/${id}/groups` }, `👥 組分けする（参加${joined.length}人・枠${slots.length}組）`),
+        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/special` }, '🎯 ニアピン・ドラコン'),
+        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/collect` }, '💴 集金チェック'),
+        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/results` }, '📊 成績・順位'),
+        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/awards` }, '🎁 賞・商品'),
+        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/share` }, '📨 結果をLINEで送る')
+      ],
     infoCard,
     slotsCard,
     el('div', { class: 'card' },
@@ -2681,21 +2801,40 @@ async function renderForm(token, editing = false) {
   const ansKey = 'golf_ans_' + token;
   let ans = null;
   try { ans = JSON.parse(ls.get(ansKey) || 'null'); } catch (e) { ans = null; }
+  const SYMB = { o: '○', t: '△', x: '×' };
+  // 日程調整に答えた人：日程が決まったら、決まった日の自分の答えを見せる（聞き直さない）
+  const pollDecided = () => {
+    if (!ans || !ans.av || ev.date_poll || !ev.event_date || !ans.dl) return null;
+    const did = Object.keys(ans.dl).find((k) => ans.dl[k] === ev.event_date);
+    return did ? ans.av[did] || null : null;
+  };
   const answeredView = () => {
     const who = ans.l && ans.f ? joinName(ans.l, ans.f) : '';
+    const decided = ans.av && !ev.date_poll;
+    const pd = pollDecided();
+    const mine = ans.av && ev.date_poll && ans.dl
+      ? Object.keys(ans.dl).sort((a, b) => ans.dl[a].localeCompare(ans.dl[b])).map((k) => `${fmtDateShort(ans.dl[k])} ${SYMB[ans.av[k]] || '－'}`).join('　') : '';
     return el('div', {},
       el('header', {}, el('h1', {}, '⛳ ' + ev.name)),
       el('main', {},
         el('div', { class: 'card' },
-          el('strong', {}, fmtDate(ev.event_date) + (ev.course_name ? ' ' + ev.course_name : ''))),
+          el('strong', {}, dateLabel(ev) + (ev.course_name ? ' ' + ev.course_name : ''))),
         el('div', { class: 'card center' },
           el('h2', { style: 'color:var(--g)' }, '✅ 回答済みです'),
-          el('p', {}, `${who}さん：${ans.att === 'join' ? '参加' : '欠席'}` +
-            (ev.has_party && ans.att === 'join' ? `／打上げ：${ans.party === 'join' ? '参加' : '不参加'}` : '')),
+          ans.av
+            ? (ev.date_poll
+              ? el('p', {}, `${who}さん：`, el('br'), mine)
+              : [el('p', {}, `${who}さん、日程が決まりました：${fmtDate(ev.event_date)}`),
+                el('p', {}, pd === 'o' ? 'あなたの回答（○）から、参加として受け付けています。'
+                  : pd === 'x' ? 'あなたの回答（×）から、欠席として受け付けています。'
+                    : pd === 't' ? 'あなたの回答は△でした。幹事さんが確認します。参加・欠席が決まっている場合は、下から回答してください。'
+                      : '決まった日の回答がありません。下から回答してください。')])
+            : el('p', {}, `${who}さん：${ans.att === 'join' ? '参加' : '欠席'}` +
+              (ev.has_party && ans.att === 'join' ? `／打上げ：${ans.party === 'join' ? '参加' : '不参加'}` : '')),
           ans.at && el('p', { class: 'muted' }, '回答日時：' + fmtDateTime(ans.at)),
           ev.is_open
             ? [el('p', { class: 'muted' }, ev.form_deadline ? `${fmtDateTime(ev.form_deadline)}まで、内容を変更できます。` : '受付中は、内容を変更できます。'),
-              el('button', { class: 'btn pri', onclick: () => renderForm(token, true) }, '回答を変更する')]
+              (decided && pd === 'o' ? null : el('button', { class: 'btn pri', onclick: () => renderForm(token, true) }, decided ? '参加・欠席を回答する' : '回答を変更する'))]
             : el('p', { class: 'muted' }, '出欠の受付は終了しました。変更がある場合は幹事さんに連絡してください。'))));
   };
   if (!ev.is_open) return mount(ans ? answeredView() : msgPage(ev.name, '出欠の受付は終了しました。変更がある場合は幹事さんに連絡してください。'));
@@ -2704,7 +2843,9 @@ async function renderForm(token, editing = false) {
   const meKey = 'golf_me';
   let me = {};
   try { me = JSON.parse(ls.get(meKey) || '{}') || {}; } catch (e) { me = {}; }
-  const S = { attendance: ans && editing ? ans.att : null, party: ans && editing ? ans.party || null : null, sex: me.s === 'M' || me.s === 'F' ? me.s : null };
+  const poll = !!ev.date_poll && Array.isArray(ev.dates) && ev.dates.length > 0;
+  const keepAns = ans && editing && !(ans.av && !poll);
+  const S = { av: ans && editing && ans.av && poll ? { ...ans.av } : {}, attendance: keepAns && !poll ? ans.att : null, party: keepAns ? ans.party || null : null, sex: me.s === 'M' || me.s === 'F' ? me.s : null };
   const newNm = nameInputs(me.l || '', me.f || '', me.lk || '', me.fk || '');
   const partyBox = el('div', { hidden: true });
   const attWrap = el('div', {});
@@ -2712,7 +2853,7 @@ async function renderForm(token, editing = false) {
   const avg = el('input', { type: 'number', inputmode: 'numeric', placeholder: '例：98' });
   const avgBox = el('div', { hidden: true }, el('label', {}, '平均スコア（必須・初めての方は 0 と入力）'), avg);
   const note = el('textarea', { placeholder: '例：○○さんと同じ組を希望 / 早上がり希望 など（自動では反映されず、幹事が確認します）' });
-  if (ans && editing) { avg.value = ans.avg ?? ''; note.value = ans.note || ''; }
+  if (keepAns || (ans && editing)) { avg.value = ans.avg ?? ''; note.value = ans.note || ''; }
   const submit = el('button', { class: 'btn pri block', type: 'button' }, '回答する');
   const sexWrap = el('div', {});
   const dob = dobPicker(me.b || null);
@@ -2721,12 +2862,19 @@ async function renderForm(token, editing = false) {
     el('label', {}, '生年月日（任意）'), dob.node,
     el('div', { class: 'muted', style: 'font-size:13px' }, 'スコアが同じ人の順位を決めるときだけ使います。幹事以外には見えません。'));
 
+  const anyYes = () => poll && ev.dates.some((d) => S.av[d.id] === 'o' || S.av[d.id] === 't');
   function drawAtt() {
-    attWrap.replaceChildren(seg([['join', '参加します'], ['absent', '欠席します']], S.attendance, (v) => {
+    if (poll) {
+      attWrap.replaceChildren(...ev.dates.map((d) => el('div', { style: 'margin:8px 0' },
+        el('div', { style: 'font-weight:700' }, fmtDate(d.date)),
+        seg([['o', '○ 行ける'], ['t', '△ 未定'], ['x', '× 行けない']], S.av[d.id] || null, (v) => { S.av[d.id] = v; drawAtt(); }, true))));
+      S.attendance = !ev.dates.every((d) => S.av[d.id]) ? null : anyYes() ? 'join' : 'absent';
+    } else attWrap.replaceChildren(seg([['join', '参加します'], ['absent', '欠席します']], S.attendance, (v) => {
       S.attendance = v;
       if (v !== 'join') S.party = null;
       drawAtt();
     }, true));
+    if (poll && S.attendance !== 'join') S.party = null;
     partyBox.hidden = !(ev.has_party && S.attendance === 'join');
     avgBox.hidden = S.attendance !== 'join';
     profBox.hidden = S.attendance !== 'join';
@@ -2743,7 +2891,7 @@ async function renderForm(token, editing = false) {
   submit.addEventListener('click', () => guard(async () => {
     if (!noSpace(newNm.l.value) || !noSpace(newNm.f.value)) return toast('姓と名を入力してください');
     if (!kanaVal(newNm.lk.value) || !kanaVal(newNm.fk.value)) return toast('姓のよみ・名のよみを入力してください');
-    if (!S.attendance) return toast('参加／欠席を選んでください');
+    if (!S.attendance) return toast(poll ? 'すべての候補日に、○△×のどれかを選んでください' : '参加／欠席を選んでください');
     if (ev.has_party && S.attendance === 'join' && !S.party) return toast('表彰式・打上げの参加可否を選んでください');
     if (S.attendance === 'join' && !S.sex) return toast('性別を選んでください');
     if (S.attendance === 'join' && dob.get() === 'bad') return toast('生年月日は、年・月・日をそろえて選んでください（空のままでも構いません）');
@@ -2766,12 +2914,14 @@ async function renderForm(token, editing = false) {
         p_avg_score: S.attendance === 'join' ? numOrNull(avg.value) : null,
         p_note: strOrNull(note.value),
         p_sex: S.attendance === 'join' ? S.sex : null,
-        p_birth_date: S.attendance === 'join' ? dob.get() : null
+        p_birth_date: S.attendance === 'join' ? dob.get() : null,
+        p_answers: poll ? S.av : null
       }));
       ls.set(meKey, JSON.stringify({ l: noSpace(newNm.l.value), f: noSpace(newNm.f.value), lk: kanaVal(newNm.lk.value), fk: kanaVal(newNm.fk.value), s: S.sex, b: dob.get() && dob.get() !== 'bad' ? dob.get() : null }));
       ls.set(ansKey, JSON.stringify({
         l: noSpace(newNm.l.value), f: noSpace(newNm.f.value), att: S.attendance, party: ev.has_party && S.attendance === 'join' ? S.party : null,
-        avg: S.attendance === 'join' ? numOrNull(avg.value) : null, note: strOrNull(note.value), at: new Date().toISOString()
+        avg: S.attendance === 'join' ? numOrNull(avg.value) : null, note: strOrNull(note.value), at: new Date().toISOString(),
+        ...(poll ? { av: { ...S.av }, dl: Object.fromEntries(ev.dates.map((d) => [d.id, d.date])) } : {})
       }));
       toast('回答を受け付けました');
       renderForm(token);
@@ -2784,12 +2934,13 @@ async function renderForm(token, editing = false) {
     el('header', {}, el('h1', {}, '⛳ ' + ev.name)),
     el('main', {},
       el('div', { class: 'card' },
-        el('strong', {}, fmtDate(ev.event_date) + (ev.course_name ? ' ' + ev.course_name : '')),
+        el('strong', {}, dateLabel(ev) + (ev.course_name ? ' ' + ev.course_name : '')),
+        poll ? el('div', { class: 'muted' }, '日程・ゴルフ場は、みなさんの都合を聞いてから決めます。') : null,
         ev.has_party && partyPlaceText(ev.party_place, ev.party_note) ? el('div', { class: 'muted' }, '表彰式・打上げ：' + partyPlaceText(ev.party_place, ev.party_note)) : null,
         ev.form_deadline && el('div', { class: 'muted' }, '回答の締切：' + fmtDateTime(ev.form_deadline))),
       el('div', { class: 'card' },
         newNm.node,
-        el('label', {}, 'コンペに参加しますか？'), attWrap,
+        el('label', {}, poll ? '各候補日に、参加できますか？' : 'コンペに参加しますか？'), attWrap,
         partyBox,
         avgBox,
         profBox,
