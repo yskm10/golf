@@ -152,6 +152,11 @@ function el(tag, props, ...kids) {
   if (hasValue) e.value = value;
   return e;
 }
+// append / replaceChildren に null・false が混ざると、画面に「null」「false」と出てしまうため、読み飛ばす
+for (const k of ['append', 'prepend', 'replaceChildren']) {
+  const orig = Element.prototype[k];
+  Element.prototype[k] = function (...a) { return orig.apply(this, a.flat(Infinity).filter((x) => x != null && x !== false)); };
+}
 const mount = (node) => { document.getElementById('app').replaceChildren(node); };
 const base = () => location.origin + location.pathname;
 const toHira = (s) => s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
@@ -309,30 +314,40 @@ function dobPicker(init) {
   const H = 40;                          // 1行の高さ(px)
   function open() {
     const [y0, m0, d0] = shown();
-    const col = (n) => el('div', { class: 'dob-col' });
+    const col = () => el('div', { class: 'dob-col' });
     const cy = col(), cm = col(), cd = col();
-    const fill = (c, items) => {          // items: [[値, 表示]]
-      c.replaceChildren(...items.map(([v, t]) => {
+    const COPIES = 7, MID = 3;            // ループする列は、同じ並びを7回つなげ、真ん中を使う
+    const fill = (c, items, loop) => {    // items: [[値, 表示]]
+      c._n = items.length; c._loop = !!loop;
+      const all = loop ? Array.from({ length: COPIES }, () => items).flat() : items;
+      c.replaceChildren(...all.map(([v, t], i) => {
         const it = el('div', { class: 'dob-it', 'data-v': v }, t);
-        it.addEventListener('click', () => c.scrollTo({ top: [...c.children].indexOf(it) * H, behavior: 'smooth' }));
+        it.addEventListener('click', () => c.scrollTo({ top: i * H, behavior: 'smooth' }));
         return it;
       }));
     };
-    const idx = (c) => Math.max(0, Math.min(c.children.length - 1, Math.round(c.scrollTop / H)));
-    const valOf = (c) => +c.children[idx(c)].dataset.v;
-    const setIdx = (c, i) => { c.scrollTop = i * H; };
+    const raw = (c) => Math.max(0, Math.min(c.children.length - 1, Math.round(c.scrollTop / H)));
+    const idx = (c) => (c._loop ? raw(c) % c._n : raw(c));       // 1周の中での位置
+    const valOf = (c) => +c.children[raw(c)].dataset.v;
+    const setIdx = (c, i) => { c.scrollTop = ((c._loop ? MID * c._n : 0) + i) * H; };
+    const recenter = (c) => {              // 端に近づいたら、見た目が同じまま真ん中の周に戻す（無限に回っているように見せる）
+      if (!c._loop) return;
+      const r = raw(c);
+      if (r < 2 * c._n || r >= 5 * c._n) setIdx(c, r % c._n);
+    };
     const years = Array.from({ length: maxY - minY + 1 }, (_, i) => minY + i);
-    fill(cy, years.map((y) => [y, y + '年']));
-    fill(cm, Array.from({ length: 12 }, (_, i) => [i + 1, (i + 1) + '月']));
+    fill(cy, years.map((y) => [y, y + '年']), false);
+    fill(cm, Array.from({ length: 12 }, (_, i) => [i + 1, (i + 1) + '月']), true);
     const dayItems = (y, m) => Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => [i + 1, (i + 1) + '日']);
-    fill(cd, dayItems(y0, m0));
+    fill(cd, dayItems(y0, m0), true);
     let tm = null;
     const refreshDays = () => {            // 年・月が変わったら、その月の日数に合わせる
       const n = new Date(valOf(cy), valOf(cm), 0).getDate();
-      if (cd.children.length !== n) { const keep = Math.min(idx(cd), n - 1); fill(cd, dayItems(valOf(cy), valOf(cm))); setIdx(cd, keep); }
+      if (cd._n !== n) { const keep = Math.min(idx(cd), n - 1); fill(cd, dayItems(valOf(cy), valOf(cm)), true); setIdx(cd, keep); }
     };
-    const onScroll = () => { clearTimeout(tm); tm = setTimeout(refreshDays, 120); };
-    cy.addEventListener('scroll', onScroll); cm.addEventListener('scroll', onScroll);
+    const settle = () => { recenter(cm); recenter(cd); refreshDays(); };
+    const onScroll = () => { clearTimeout(tm); tm = setTimeout(settle, 150); };
+    cy.addEventListener('scroll', onScroll); cm.addEventListener('scroll', onScroll); cd.addEventListener('scroll', onScroll);
     const close = () => { clearTimeout(tm); wrap.remove(); document.body.style.overflow = ''; };
     const ok = el('button', { class: 'btn pri', type: 'button', onclick: () => {
       refreshDays();
