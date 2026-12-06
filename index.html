@@ -281,22 +281,30 @@ function seg(options, current, onPick, big) {
     }, label)));
 }
 // 生年月日（年・月・日の3つの選択）。get() は 未入力＝null／途中や存在しない日＝'bad'／'YYYY-MM-DD'
+// 生年月日：iPhoneでは1つの欄をタップすると、年・月・日のホイールが同時に開く。
+// 未入力のときは1990/1/1を灰色で表示し、自分で選ぶまでは「未入力」として扱う。
 function dobPicker(init) {
-  const [y0, m0, d0] = init ? String(init).slice(0, 10).split('-').map(Number) : [null, null, null];
+  const DEF = '1990-01-01';
+  const cur = init ? String(init).slice(0, 10) : '';
+  let touched = !!cur;
   const nowY = new Date().getFullYear();
-  const opt = (v, t) => el('option', { value: v }, t);
-  const ys = el('select', {}, opt('', '年'), ...Array.from({ length: nowY - 10 - 1930 + 1 }, (_, i) => nowY - 10 - i).map((y) => opt(y, y + '年')));
-  const ms = el('select', {}, opt('', '月'), ...Array.from({ length: 12 }, (_, i) => opt(i + 1, (i + 1) + '月')));
-  const ds = el('select', {}, opt('', '日'), ...Array.from({ length: 31 }, (_, i) => opt(i + 1, (i + 1) + '日')));
-  ys.value = y0 || ''; ms.value = m0 || ''; ds.value = d0 || '';
+  const inp = el('input', { type: 'date', value: cur || DEF, min: '1930-01-01', max: `${nowY - 10}-12-31`, style: 'flex:1;min-width:0' });
+  const clear = el('button', { class: 'btn sm', type: 'button' }, '入力しない');
+  const paint = () => { inp.style.color = touched ? '' : '#9aa0a6'; clear.style.display = touched ? '' : 'none'; };
+  inp.addEventListener('input', () => { touched = !!inp.value; if (!inp.value) inp.value = DEF; paint(); });
+  inp.addEventListener('change', () => { touched = !!inp.value; if (!inp.value) inp.value = DEF; paint(); });
+  clear.addEventListener('click', () => { touched = false; inp.value = DEF; paint(); });
+  paint();
   return {
-    node: el('div', { style: 'display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:6px' }, ys, ms, ds),
+    node: el('div', {}, el('div', { class: 'row', style: 'gap:6px;align-items:center' }, inp, clear),
+      el('div', { class: 'muted', style: 'font-size:12px' }, '灰色の日付は、まだ入力していない状態です。タップして選ぶと入力されます。')),
     get() {
-      if (!ys.value && !ms.value && !ds.value) return null;
-      if (!ys.value || !ms.value || !ds.value) return 'bad';
-      const y = +ys.value, m = +ms.value, d = +ds.value, t = new Date(y, m - 1, d);
-      if (t.getFullYear() !== y || t.getMonth() !== m - 1 || t.getDate() !== d) return 'bad';
-      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (!touched || !inp.value) return null;
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(inp.value);
+      if (!m) return 'bad';
+      const y = +m[1], mo = +m[2], d = +m[3], t = new Date(y, mo - 1, d);
+      if (t.getFullYear() !== y || t.getMonth() !== mo - 1 || t.getDate() !== d) return 'bad';
+      return inp.value;
     }
   };
 }
