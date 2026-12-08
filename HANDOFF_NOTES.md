@@ -38,6 +38,11 @@
 
 ## 記録
 
+### 2026-12-08（Claude）— Issue #3 の決定を実装
+- 台帳（`trial_grants`・`account_ai_usage`）、`ai_quota_check`/`ai_quota_commit`、`event_active`（日程調整コンペの枠）、Edge Function（read-results v5・read-booking v8）、画面の `event_id` 受け渡しを、main に反映。テスターは pro のまま、期限なし。`teams.plan` の初期値は、まだ変えていない。
+- 森さんの判断が要る点：コンペ作成前の予約読み取りを、通算3回に数えるか（Issue #3 のコメント参照）。
+- 未確認：free のダミーチームでの実機確認（REAL_DEVICE_CHECKLIST の D6〜D8）。
+
 ### 2026-12-08（Claude）— Issue #3 に回答
 - 結論：初回開放に賛成。条件は、①アカウント単位の台帳、②初回は作成時に紐づけ、③初回開放はAI読み取りだけ（同時1件は対象外）、④日程調整コンペの枠の数え方を先に直す。
 - 見つけた問題：チームを削除して作り直すと、通算3回も初回も戻せる（`read_log` は連鎖削除）。日程調整中のコンペ（開催日なし）が、無料の同時1件の枠を使い続ける。
