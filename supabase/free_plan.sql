@@ -3,6 +3,7 @@
 --  ・無料：進行中のコンペは同時に1件まで（開催日が今日（日本時間）以降、または日付なし）
 --  ・無料：AI読み取りは通算3回まで（読み取りに失敗した分は数えない。Edge Function側で判定）
 --  ・有料（plan='pro'）：上記の制限なし。決済の仕組みができるまでは、SQLで plan を切り替える
+-- 【2026-12-08】進行中のコンペの判定（enforce_event_limit）、team_status、AI読み取りの回数の判定は、supabase/trial_ledger.sql で置き換えた（アカウント単位の台帳・初回コンペ開放・日程調整中の扱い）。このファイルの該当部分は、履歴として残している。
 -- ※ 上限の数字を変えるときは、このファイル、Edge Function（FREE_AI_LIMIT）、画面の文言の3か所を揃える
 
 alter table public.teams add column if not exists plan text not null default 'free';

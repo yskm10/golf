@@ -455,7 +455,7 @@ function modelPicker(kind) {
       : '精度を比べるときだけ変えます。ふだんは「おまかせ」で使ってください。'));
 }
 const readModel = (kind) => { try { return ls.get('golf_read_model_' + kind) || undefined; } catch (e) { return undefined; } };
-const quotaNote = (j) => (j && j.quota ? `　無料の読み取り：あと${Math.max(0, j.quota.limit - j.quota.used)}回` : '');
+const quotaNote = (j) => (j && j.quota ? (j.quota.first_event ? '　最初のコンペの読み取りは、無料の回数に数えません' : `　無料の読み取り：あと${Math.max(0, j.quota.limit - j.quota.used)}回`) : '');
 const usageNote = (j) => (j && j.usage && j.usage.input != null ? `（${j.model.includes('haiku') ? '低コスト' : '標準'}・入力${j.usage.input}・出力${j.usage.output}）` : '') + quotaNote(j);
 const readErr = (j) => (j && j.error === 'rate_limited' ? 'rate_limited' : j && j.error === 'free_limit' ? 'free_limit' : 'read_failed');
 // 今のチームの状況（プラン・AI読み取りの使用回数・進行中のコンペ数）
@@ -796,7 +796,7 @@ async function viewEventForm(id) {
       const r = await fetch(`${SB_URL}/functions/v1/read-booking`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-team-token': state.token, apikey: SB_KEY },
-        body: JSON.stringify({ images, model: readModel('booking') })
+        body: JSON.stringify({ images, model: readModel('booking'), event_id: id || undefined })
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(readErr(j));
@@ -820,7 +820,7 @@ async function viewEventForm(id) {
       const r = await fetch(`${SB_URL}/functions/v1/read-booking`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-team-token': state.token, apikey: SB_KEY },
-        body: JSON.stringify({ text, model: readModel('booking') })
+        body: JSON.stringify({ text, model: readModel('booking'), event_id: id || undefined })
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(readErr(j));
@@ -1785,7 +1785,7 @@ async function viewResults(id) {
       const images = await Promise.all(files.map((f) => fileToJpeg(f)));
       const r = await fetch(`${SB_URL}/functions/v1/read-results`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-team-token': state.token, apikey: SB_KEY },
-        body: JSON.stringify({ images, model: readModel('results') })
+        body: JSON.stringify({ images, model: readModel('results'), event_id: id })
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(readErr(j));
