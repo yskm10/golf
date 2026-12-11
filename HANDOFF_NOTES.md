@@ -38,6 +38,14 @@
 
 ## 記録
 
+### 2026-12-11（Claude）— Issue #4（参加者一覧の公開）を実装
+- 「参加者一覧を公開する」設定（初期OFF）を追加。ONのとき、受付中のフォームの回答前に、参加確定者の名前と人数を出す。締切後・日程調整中は出さない（判断。詳細は PROJECT_NOTES.md）。DB は `supabase/show_participants.sql`（実行済み）。
+- 未確認：実機（REAL_DEVICE_CHECKLIST の「参加者一覧の公開」）。
+
+### 2026-12-11（Claude）— Issue #3 の追加決定を実装
+- コンペ作成前の予約読み取りを別枠（通算5回）にした。台帳の保持を privacy.html に記載（保持3年は Claude の案。公開前に森さんが確認）。`purge_old_ledger` は未スケジュール。詳細は PROJECT_NOTES.md。
+- 未確認：free のダミーチームでの実機確認（REAL_DEVICE_CHECKLIST の D9〜D10）。
+
 ### 2026-12-08（Claude）— Issue #3 の決定を実装
 - 台帳（`trial_grants`・`account_ai_usage`）、`ai_quota_check`/`ai_quota_commit`、`event_active`（日程調整コンペの枠）、Edge Function（read-results v5・read-booking v8）、画面の `event_id` 受け渡しを、main に反映。テスターは pro のまま、期限なし。`teams.plan` の初期値は、まだ変えていない。
 - 森さんの判断が要る点：コンペ作成前の予約読み取りを、通算3回に数えるか（Issue #3 のコメント参照）。

@@ -761,6 +761,7 @@ async function viewEventForm(id) {
   partyPlace.value = ev.party_place || '';
   const partyNote = el('input', { value: ev.party_note || '', placeholder: '例：○○店 18:00〜（店名・時間など）' });
   const partyDetail = el('div', { hidden: !ev.has_party }, partyPlace, partyNote);
+  const showPart = el('input', { type: 'checkbox', checked: !!ev.show_participants });
   party.addEventListener('change', () => { partyDetail.hidden = !party.checked; });
   const deadline = el('input', { type: 'datetime-local', value: toLocalInput(ev.form_deadline) });
   function applyBooking(d) {
@@ -853,6 +854,8 @@ async function viewEventForm(id) {
       el('label', {}, '特記事項（LINEの案内文に入れる）'), notesLine, candBox,
       el('label', { class: 'chk' }, party, '表彰式・打上げあり（出欠フォームで参加可否を聞く）'),
       partyDetail,
+      el('label', { class: 'chk' }, showPart, '参加者一覧を公開する（出欠フォームを開いた人に、参加確定者の名前と人数を見せる）'),
+      el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:8px' }, '欠席・未回答の人は出ません。ONにすると、名前を知っている人が、他人の名前で回答しやすくなります（名前が名簿と合えば、そのまま反映されるため）。出欠を締め切ると、一覧も出なくなります。日程調整中は出ません。'),
       el('label', {}, '出欠の締切（空欄なら締切なし）'), deadline,
       el('p', { class: 'muted' }, 'スタート時間の枠は、コンペを作ったあとに、コンペ画面で登録します。ニアピン・ドラコンのホールは当日に入力できるようにします（後のステップで追加）。')),
     el('button', {
@@ -879,6 +882,7 @@ async function viewEventForm(id) {
           notes_admin: strOrNull(notesAdmin.value),
           notes_line: strOrNull(notesLine.value),
           has_party: party.checked,
+          show_participants: showPart.checked,
           party_place: party.checked ? partyPlace.value || null : null,
           party_note: party.checked ? strOrNull(partyNote.value) : null,
           form_deadline: deadline.value ? new Date(deadline.value).toISOString() : null
@@ -2875,6 +2879,17 @@ async function renderForm(token, editing = false) {
   let ans = null;
   try { ans = JSON.parse(ls.get(ansKey) || 'null'); } catch (e) { ans = null; }
   const SYMB = { o: '○', t: '△', x: '×' };
+  // 幹事が「参加者一覧を公開する」をONにしたコンペだけ、参加確定者の名前と人数を出す（受付中のみ。サーバーが返したときだけ表示）
+  const partCard = () => {
+    const names = Array.isArray(ev.participants) ? ev.participants : null;
+    if (!names) return null;
+    return el('div', { class: 'card' },
+      el('strong', {}, `参加予定の方：${ev.participant_count ?? names.length}人`),
+      names.length
+        ? el('details', { open: names.length <= 20, style: 'margin-top:4px' }, el('summary', { class: 'muted' }, '名前を見る'),
+          el('div', { style: 'margin-top:6px;line-height:1.9' }, names.join('、')))
+        : el('div', { class: 'muted' }, 'まだ参加を確定した方はいません'));
+  };
   // 日程調整に答えた人：日程が決まったら、決まった日の自分の答えを見せる（聞き直さない）
   const pollDecided = () => {
     if (!ans || !ans.av || ev.date_poll || !ev.event_date || !ans.dl) return null;
@@ -2892,6 +2907,7 @@ async function renderForm(token, editing = false) {
       el('main', {},
         el('div', { class: 'card' },
           el('strong', {}, dateLabel(ev) + (ev.course_name ? ' ' + ev.course_name : ''))),
+        partCard(),
         el('div', { class: 'card center' },
           el('h2', { style: 'color:var(--g)' }, '✅ 回答済みです'),
           ans.av
@@ -3011,6 +3027,7 @@ async function renderForm(token, editing = false) {
         poll ? el('div', { class: 'muted' }, '日程・ゴルフ場は、みなさんの都合を聞いてから決めます。') : null,
         ev.has_party && partyPlaceText(ev.party_place, ev.party_note) ? el('div', { class: 'muted' }, '表彰式・打上げ：' + partyPlaceText(ev.party_place, ev.party_note)) : null,
         ev.form_deadline && el('div', { class: 'muted' }, '回答の締切：' + fmtDateTime(ev.form_deadline))),
+      partCard(),
       el('div', { class: 'card' },
         newNm.node,
         el('label', {}, poll ? '各候補日に、参加できますか？' : 'コンペに参加しますか？'), attWrap,
