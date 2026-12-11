@@ -272,6 +272,7 @@ function errMsg(e) {
     score_required: '平均スコアを入力してください（初めての方は0）',
     kana_required: '姓のよみ・名のよみを入力してください',
     rate_limited: '今日の読み取り回数の上限に達しました。明日また試すか、手で入力してください',
+    free_limit_pre: '最初のコンペを作る前の、AI読み取りの試し読み（5回）を使い切りました。手入力でコンペを作れます。作ったあとは、その最初のコンペの読み取りは、回数に数えません',
     free_limit: '無料のAI読み取り（3回）を使い切りました。手入力は引き続き使えます。有料プランは準備中です（設定からお問い合わせください）',
     free_event_limit: '無料プランでは、進行中のコンペは同時に1件までです。開催日が過ぎるか、削除すると、新しく作れます。有料プランは準備中です',
     free_team_limit: '無料プランで作れるチームは、1つまでです',
@@ -455,16 +456,18 @@ function modelPicker(kind) {
       : '精度を比べるときだけ変えます。ふだんは「おまかせ」で使ってください。'));
 }
 const readModel = (kind) => { try { return ls.get('golf_read_model_' + kind) || undefined; } catch (e) { return undefined; } };
-const quotaNote = (j) => (j && j.quota ? (j.quota.first_event ? '　最初のコンペの読み取りは、無料の回数に数えません' : `　無料の読み取り：あと${Math.max(0, j.quota.limit - j.quota.used)}回`) : '');
+const quotaNote = (j) => (j && j.quota ? (j.quota.first_event ? '　最初のコンペの読み取りは、無料の回数に数えません'
+  : j.quota.bucket === 'pre' ? `　最初のコンペを作る前の読み取り：あと${Math.max(0, j.quota.limit - j.quota.used)}回`
+    : `　無料の読み取り：あと${Math.max(0, j.quota.limit - j.quota.used)}回`) : '');
 const usageNote = (j) => (j && j.usage && j.usage.input != null ? `（${j.model.includes('haiku') ? '低コスト' : '標準'}・入力${j.usage.input}・出力${j.usage.output}）` : '') + quotaNote(j);
-const readErr = (j) => (j && j.error === 'rate_limited' ? 'rate_limited' : j && j.error === 'free_limit' ? 'free_limit' : 'read_failed');
+const readErr = (j) => (j && j.error === 'rate_limited' ? 'rate_limited' : j && j.error === 'free_limit' ? (j.bucket === 'pre' ? 'free_limit_pre' : 'free_limit') : 'read_failed');
 // 今のチームの状況（プラン・AI読み取りの使用回数・進行中のコンペ数）
 async function loadStatus() {
   try { const r = await state.sb.rpc('team_status'); state.status = (Array.isArray(r.data) ? r.data[0] : r.data) || null; } catch (e) { state.status = null; }
   return state.status;
 }
 const isFree = () => !!state.status && state.status.plan !== 'pro';
-const quotaText = () => (isFree() ? `無料プラン：AI読み取りは、あと${Math.max(0, state.status.ai_limit - state.status.ai_used)}回です（手入力は何度でも無料です）` : '');
+const quotaText = () => (isFree() ? `無料プラン：AI読み取りは、あと${Math.max(0, state.status.ai_limit - state.status.ai_used)}回です（${state.status.ai_limit === 5 ? '最初のコンペを作る前の試し読みの枠です。' : ''}手入力は何度でも無料です）` : '');
 const CONTACT_URL = 'https://forms.gle/m8F1JNPeMe1TYfFD8';
 function quotaLine() {
   const d = el('div', { class: 'muted', style: 'margin-top:6px' });
