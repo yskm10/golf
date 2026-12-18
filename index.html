@@ -58,7 +58,7 @@ label.chk input{width:auto}
 .stats div{background:#fff;border:1px solid var(--bd);border-radius:10px;padding:8px 2px}
 .stats b{display:block;font-size:22px}
 .stats span{font-size:12px;color:var(--mu)}
-.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:999px;z-index:20;max-width:90%;font-size:14px}
+.toast{z-index:1000;position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:999px;z-index:20;max-width:90%;font-size:14px}
 .err{color:var(--bad);font-size:14px}
 details{margin-top:10px}
 summary{cursor:pointer;color:var(--g);font-size:15px;padding:6px 0}
@@ -85,6 +85,28 @@ table.pt th{background:#eee}
 .dob-col{position:relative;height:200px;overflow-y:scroll;scroll-snap-type:y mandatory;padding:80px 0;box-sizing:border-box;-webkit-overflow-scrolling:touch;scrollbar-width:none;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(transparent,#000 30%,#000 70%,transparent);mask-image:linear-gradient(transparent,#000 30%,#000 70%,transparent)}
 .dob-col::-webkit-scrollbar{display:none}
 .dob-it{height:40px;line-height:40px;text-align:center;font-size:20px;scroll-snap-align:center}
+
+/* 次にやることカード・進捗バー・ガイド（2026-12-18） */
+.nextcard{background:#fff;border:2px solid var(--g);border-radius:14px;padding:14px;margin:12px 0}
+.nextcard .nx-h{font-size:19px;font-weight:700;margin:0 0 4px;overflow-wrap:anywhere}
+.nextcard .nx-sub{color:var(--mu);font-size:14px;margin-bottom:10px}
+.nextcard .btn.pri.block{font-size:17px;padding:14px 10px;min-height:52px;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+.nx-links{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px}
+.nx-links a,.nx-links button{color:var(--g);font-size:14px;background:none;border:0;padding:6px 2px;cursor:pointer;text-decoration:underline;font-family:inherit}
+.progress{display:flex;align-items:flex-start;margin:12px 2px 2px}
+.progress .pg{flex:1;text-align:center;position:relative;font-size:12px;color:var(--mu);min-width:0}
+.progress .pg::before{content:'';position:absolute;top:9px;left:-50%;width:100%;height:3px;background:var(--bd);z-index:0}
+.progress .pg:first-child::before{display:none}
+.progress .pg i{display:block;width:20px;height:20px;line-height:20px;border-radius:50%;background:#fff;border:2px solid var(--bd);margin:0 auto 3px;font-style:normal;font-size:11px;position:relative;z-index:1}
+.progress .pg.done{color:var(--g)}
+.progress .pg.done::before{background:var(--g)}
+.progress .pg.done i{background:var(--g);border-color:var(--g);color:#fff}
+.progress .pg.now{color:var(--g);font-weight:700}
+.progress .pg.now i{border-color:var(--g);color:var(--g);box-shadow:0 0 0 3px var(--g2)}
+.guide-dark{position:fixed;background:rgba(0,0,0,.55);z-index:900}
+.guide-ring{position:fixed;border:3px solid #f9a825;border-radius:12px;z-index:901;pointer-events:none;box-shadow:0 0 0 4px rgba(249,168,37,.35)}
+.guide-bubble{position:fixed;z-index:902;background:#fff;border-radius:12px;padding:12px 14px;max-width:min(320px,calc(100vw - 24px));box-shadow:0 6px 24px rgba(0,0,0,.3);font-size:16px}
+.guide-bubble .gb-skip{display:block;margin-top:8px;color:var(--mu);font-size:14px;background:none;border:0;padding:6px 0;cursor:pointer;text-decoration:underline;font-family:inherit}
 </style>
 </head>
 <body>
@@ -536,7 +558,7 @@ async function init() {
   if (state.user) authClient().rpc('claim_team', { p_token: state.token }).then(() => {}, () => {});
   if (!state.listening) {
     state.listening = true;
-    window.addEventListener('hashchange', routeAdmin);
+    window.addEventListener('hashchange', () => { if (typeof endGuide === 'function') endGuide(true); routeAdmin(); });
     // 戻る操作（左スワイプ）で、アプリの最初の画面より前（ログイン処理の途中ページなど）へ戻ってエラーにならないよう、ここを履歴の先頭にする
     try {
       history.replaceState({ guardRoot: true }, '', location.href);
@@ -965,6 +987,113 @@ async function viewUnanswered(id) {
   ];
 }
 
+
+/* ====== 次にやること・進捗・ガイド（2026-12-18） ====== */
+// 状態判定は純粋関数。d: {datePoll,eventDate,today,closed,joined,answered,unanswered,hasGroups,hasScores,hasWinners}
+function nextStepIndex(d) {
+  if (d.datePoll) return 0;
+  if (d.hasWinners && d.eventDate && d.eventDate < d.today) return 9;
+  if (d.hasWinners) return 8;
+  if (d.hasScores) return 7;
+  if (d.eventDate && d.eventDate < d.today) return 6;
+  if (d.eventDate === d.today) return 5;
+  if (d.hasGroups) return 4;
+  if (d.closed) return 3;
+  if (d.answered > 0) return 2;
+  return 1;
+}
+const NEXT_STEPS = [
+  { h: '日にちを決めましょう', b: '候補日をLINEで聞く', pg: 0 },
+  { h: 'みんなに声をかけましょう', b: 'LINEで参加を聞く', pg: 0 },
+  { h: null, b: 'まだの人にもう一度聞く', pg: 0 },
+  { h: null, b: '組分けを自動で作る', pg: 1 },
+  { h: '組表ができました', b: '組表をLINEで送る', pg: 2 },
+  { h: '今日はコンペです', b: '集金チェックを開く', pg: 3 },
+  { h: '成績を入れましょう', b: '成績表を写真で撮る', pg: 3 },
+  { h: '順位と賞を確認しましょう', b: '賞を確認して結果を作る', pg: 4 },
+  { h: 'あとは送るだけ', b: '結果をLINEで送る', pg: 4 },
+  { h: 'おつかれさまでした', b: '同じメンバーで次回を作る', pg: 4 }
+];
+function progressBar(pg) {
+  const labels = ['募集', '締切', '組分け', '当日', '結果'];
+  return el('div', { class: 'progress', 'data-guide': 'progress', 'aria-label': '進み具合：' + labels[pg] },
+    labels.map((t, i) => el('div', { class: 'pg' + (i < pg ? ' done' : i === pg ? ' now' : '') },
+      el('i', {}, i < pg ? '✓' : String(i + 1)), t)));
+}
+// ガイドツアー（スポットライト）。steps: [{sel, text}]。対象を実際に押したら次へ。
+let guideState = null;
+function endGuide(markDone) {
+  if (!guideState) return;
+  guideState.nodes.forEach((n) => n.remove());
+  window.removeEventListener('scroll', guideState.repos, true);
+  window.removeEventListener('resize', guideState.repos);
+  document.removeEventListener('click', guideState.onClick, true);
+  guideState = null;
+  if (markDone) ls.set('golf_guide_done', '1');
+}
+function startGuide(steps) {
+  endGuide(false);
+  const nodes = [];
+  for (let i = 0; i < 4; i++) { const d = el('div', { class: 'guide-dark', onclick: () => endGuide(true) }); nodes.push(d); document.body.append(d); }
+  const ring = el('div', { class: 'guide-ring' }); nodes.push(ring); document.body.append(ring);
+  const bubble = el('div', { class: 'guide-bubble' }); nodes.push(bubble); document.body.append(bubble);
+  let idx = 0;
+  const repos = () => {
+    const t = document.querySelector(steps[idx].sel);
+    if (!t) { endGuide(true); return; }
+    const r = t.getBoundingClientRect(), pad = 6;
+    const x = Math.max(0, r.left - pad), y = Math.max(0, r.top - pad);
+    const w = r.width + pad * 2, h = r.height + pad * 2;
+    const set = (n, l, tp, wd, ht) => { n.style.left = l + 'px'; n.style.top = tp + 'px'; n.style.width = Math.max(0, wd) + 'px'; n.style.height = Math.max(0, ht) + 'px'; };
+    set(nodes[0], 0, 0, innerWidth, y);
+    set(nodes[1], 0, y + h, innerWidth, innerHeight - y - h);
+    set(nodes[2], 0, y, x, h);
+    set(nodes[3], x + w, y, innerWidth - x - w, h);
+    set(ring, x, y, w, h);
+    bubble.style.left = Math.min(Math.max(12, x), Math.max(12, innerWidth - 332)) + 'px';
+    const below = y + h + 12;
+    bubble.style.top = (below + bubble.offsetHeight < innerHeight - 8 ? below : Math.max(12, y - bubble.offsetHeight - 12)) + 'px';
+  };
+  const show = () => {
+    const t = document.querySelector(steps[idx].sel);
+    if (!t) { endGuide(true); return; }
+    bubble.replaceChildren(
+      el('div', {}, steps[idx].text),
+      steps[idx].next && el('button', { class: 'btn pri block', style: 'margin-top:10px', onclick: () => { idx++; if (idx >= steps.length) endGuide(true); else show(); } }, steps[idx].next),
+      el('button', { class: 'gb-skip', onclick: () => endGuide(true) }, 'ガイドをやめる'));
+    t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    requestAnimationFrame(repos);
+    setTimeout(repos, 350);
+  };
+  const onClick = (e) => {
+    if (e.target.closest('.guide-bubble')) return;
+    const t = document.querySelector(steps[idx].sel);
+    if (t && (e.target === t || t.contains(e.target))) {
+      idx++;
+      if (idx >= steps.length) { setTimeout(() => endGuide(true), 50); }
+      else setTimeout(show, 350);
+    } else {
+      endGuide(true); // 別の操作をしたら静かに終了し、次回からは出さない
+    }
+  };
+  guideState = { nodes, repos, onClick };
+  window.addEventListener('scroll', repos, true);
+  window.addEventListener('resize', repos);
+  document.addEventListener('click', onClick, true);
+  show();
+}
+function maybeStartGuide() {
+  if (guideState || ls.get('golf_guide_done')) return;
+  setTimeout(() => {
+    if (!document.querySelector('[data-guide="next-btn"]')) return;
+    startGuide([
+      { sel: '[data-guide="progress"]', text: 'ここで、今どこまで進んだかが分かります。', next: '次へ' },
+      { sel: '[data-guide="next-btn"]', text: '次にやることは、この大きなボタン1つです。押してみてください。' },
+      { sel: '[data-guide="other"]', text: 'その他の操作はここにまとまっています。必要なときだけ開いてください。' }
+    ]);
+  }, 600);
+}
+
 async function viewEvent(id) {
   const sb = state.sb;
   const [evR, enR, plR, grR] = await Promise.all([
@@ -1000,6 +1129,14 @@ async function viewEvent(id) {
   const partyJoin = joined.filter((e) => e.party === 'join').length;
   const formUrl = `${base()}?f=${ev.form_token}`;
   const closed = !ev.form_open || (ev.form_deadline && new Date(ev.form_deadline) <= new Date());
+  // 次にやること判定用：組分け済みか、賞の受賞者が決まっているか
+  const gmR = slots.length ? await sb.from('group_members').select('id').in('group_id', slots.map((g) => g.id)).limit(1) : { data: [] };
+  const awR2 = await sb.from('awards').select('winner_entry_id').eq('event_id', id);
+  const hasGroups = !!(gmR.data && gmR.data.length);
+  const hasWinners = !!(!awR2.error && (awR2.data || []).some((a) => a.winner_entry_id));
+  const hasScores = entries.some((e) => e.gross != null || e.net != null);
+  const answeredIds = new Set(entries.map((e) => e.player_id).filter(Boolean));
+  const unanswered = players.filter((pl) => !answeredIds.has(pl.id)).length;
 
   const setAtt = (e, v) => guard(async () => {
     must(await sb.from('entries').update({ attendance: v }).eq('id', e.id));
@@ -1265,6 +1402,48 @@ async function viewEvent(id) {
         refresh();
       }) }, slots.length ? '作り直す' : '枠を登録'))));
 
+  // ---- 次にやることカード ----
+  const todayStr = (() => { const d = new Date(); const q = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${q(d.getMonth() + 1)}-${q(d.getDate())}`; })();
+  const autoStep = nextStepIndex({ datePoll: !!ev.date_poll, eventDate: ev.event_date, today: todayStr, closed, joined: joined.length, answered: entries.length, unanswered, hasGroups, hasScores, hasWinners });
+  const ovKey = 'golf_next_step_' + id;
+  let step = autoStep;
+  const ovParts = String(ls.get(ovKey) || '').split(':').map((x) => parseInt(x, 10));
+  if (ovParts.length === 2 && ovParts[1] === autoStep && ovParts[0] >= 0 && ovParts[0] < NEXT_STEPS.length) step = ovParts[0];
+  const st = NEXT_STEPS[step];
+  const heading = st.h || (step === 2 ? `参加${joined.length}人・未回答${unanswered}人` : `参加は${joined.length}人です`);
+  const subText = [
+    '候補日の案内文をコピーします。LINEに貼って送ってください。',
+    '案内文をコピーします。LINEに貼って送ってください。',
+    '案内文をもう一度コピーします。LINEに貼って送ってください。',
+    '参加者から組を自動で作ります。あとで手で直せます。',
+    '組表の画面で、LINE用の文章をコピーできます。',
+    '当日の集金を確認します。',
+    '成績表を写真で撮ると、自動で読み取ります。',
+    '賞の受賞者を確認します。',
+    '結果の文章と画像をLINEで送れます。',
+    '新しいコンペを作ります。名簿はそのまま使えます。'
+  ][step];
+  const copyInvite = () => { copyText(sendText); };
+  const mainBtn = (() => {
+    const attrs = { class: 'btn pri block', 'data-guide': 'next-btn' };
+    if (step <= 2) return el('button', { ...attrs, onclick: copyInvite }, st.b);
+    const href = [`#/event/${id}/groups`, `#/event/${id}/groups`, `#/event/${id}/collect`, `#/event/${id}/results`, `#/event/${id}/awards`, `#/event/${id}/share`, '#/event/new'][step - 3];
+    return el('a', { ...attrs, href }, st.b);
+  })();
+  const setStep = (n) => { if (n === autoStep) ls.del(ovKey); else ls.set(ovKey, n + ':' + autoStep); refresh(); };
+  const nextCard = el('div', { class: 'nextcard' },
+    el('div', { class: 'muted', style: 'font-size:13px' }, '次にやること'),
+    el('p', { class: 'nx-h' }, heading),
+    el('div', { class: 'nx-sub' }, subText),
+    mainBtn,
+    el('div', { class: 'nx-links' },
+      step === 2 && el('a', { href: `#/event/${id}/unanswered` }, 'LINEで返事をもらった人を入れる'),
+      step === 2 && ev.form_open && el('button', { onclick: () => guard(async () => { must(await sb.from('events').update({ form_open: false }).eq('id', id)); ls.del(ovKey); refresh(); }) }, '締め切る'),
+      step > 0 && el('button', { onclick: () => setStep(step - 1) }, '前の手順に戻る'),
+      step < NEXT_STEPS.length - 1 && el('button', { onclick: () => setStep(step + 1) }, 'この手順を飛ばす'),
+      el('button', { onclick: () => { ls.del('golf_guide_done'); maybeStartGuide(); } }, '使い方ガイド')));
+  setTimeout(maybeStartGuide, 50);
+
   return [
     el('div', { class: 'row between' },
       el('div', {},
@@ -1281,18 +1460,20 @@ async function viewEvent(id) {
         el('div', {}, el('b', {}, absent.length + cancelled.length), el('span', {}, '欠席')),
         ev.has_party && el('div', {}, el('b', {}, partyJoin), el('span', {}, '打上げ')),
         el('div', {}, el('b', {}, pending.length), el('span', {}, '承認待ち'))),
+    progressBar(st.pg),
+    nextCard,
     pollCard,
     undecidedCard,
     ev.date_poll
       ? el('div', { class: 'muted', style: 'margin-top:10px' }, '組分け・集金・成績などは、日程を決めたあとに使えます。')
-      : [
-        el('a', { class: 'btn pri block', style: 'margin-top:10px', href: `#/event/${id}/groups` }, `👥 組分けする（参加${joined.length}人・枠${slots.length}組）`),
+      : el('details', { 'data-guide': 'other' },
+        el('summary', {}, 'その他の操作（組分け・集金・成績など）'),
+        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/groups` }, `👥 組分けする（参加${joined.length}人・枠${slots.length}組）`),
         el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/special` }, '🎯 ニアピン・ドラコン'),
         el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/collect` }, '💴 集金チェック'),
         el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/results` }, '📊 成績・順位'),
         el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/awards` }, '🎁 賞・商品'),
-        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/share` }, '📨 結果をLINEで送る')
-      ],
+        el('a', { class: 'btn block', style: 'margin-top:8px', href: `#/event/${id}/share` }, '📨 結果をLINEで送る')),
     infoCard,
     slotsCard,
     el('div', { class: 'card' },
@@ -2854,6 +3035,10 @@ async function viewSettings() {
       el('p', {}, el('button', { class: 'btn sm pri', onclick: () => copyText(adminUrl) }, '幹事用URLをコピー'))),
     planCard(),
     accountCard(),
+    el('div', { class: 'card' },
+      el('strong', {}, '使い方ガイド'),
+      el('p', { class: 'muted' }, 'コンペ画面で、押すボタンを順番に光らせて案内します。'),
+      el('button', { class: 'btn block', onclick: () => { ls.del('golf_guide_done'); toast('コンペを開くとガイドが始まります'); location.hash = '#/events'; } }, '使い方ガイドをもう一度見る')),
     el('div', { class: 'card' },
       el('a', { class: 'btn block', href: '#/teams' }, 'チームを切り替える・新しく作る')),
     legalLinks()
