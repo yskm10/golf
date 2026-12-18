@@ -572,16 +572,27 @@ async function init() {
 }
 
 function renderWelcome(errText) {
-  // ログイン前：ログインボタンだけの画面
+  // ログイン前：何のアプリか・進み方・押すボタンを1画面で示す（2026-12-18 入口改善案）
   if (!state.user) {
+    const step = (n, t) => el('div', { style: 'display:flex;gap:10px;align-items:center;margin:10px 0;text-align:left' },
+      el('span', { style: 'flex:0 0 28px;width:28px;height:28px;line-height:28px;border-radius:50%;background:var(--g);color:#fff;text-align:center;font-weight:700' }, n),
+      el('span', { style: 'font-size:16px;overflow-wrap:anywhere' }, t));
     mount(el('div', {},
       el('header', {}, el('h1', {}, '⛳ 幹事キャディ')),
       el('main', {},
         errText && el('p', { class: 'err' }, errText),
-        el('div', { class: 'card center', style: 'padding:28px 16px' },
-          el('p', {}, el('button', { class: 'btn pri block', onclick: () => guard(loginWithLine) }, 'LINEでログイン')),
-          el('p', { class: 'muted' }, 'LINEアカウントでログインして、はじめます。')),
-        el('p', { class: 'muted center', style: 'margin-top:16px;font-size:13px' }, el('a', { href: 'install.html' }, 'ホーム画面への追加方法')),
+        el('div', { class: 'card', style: 'padding:18px 16px' },
+          el('p', { style: 'font-size:19px;font-weight:700;margin:0 0 6px;line-height:1.45' }, 'ゴルフコンペの幹事さんを、順番にお手伝いします'),
+          el('p', { class: 'muted', style: 'margin:0' }, '出欠の確認、組分け、当日の集金、結果の共有まで。やることは、画面が1つずつ案内します。'),
+          step('1', 'コンペを作る（名前だけでOK）'),
+          step('2', 'LINEで参加を聞く'),
+          step('3', '組分けして、結果を送る'),
+          el('p', { style: 'margin:16px 0 6px' }, el('button', { class: 'btn pri block', style: 'font-size:18px;padding:16px 10px;min-height:56px', onclick: () => guard(loginWithLine) }, 'LINEでログインして始める')),
+          el('p', { class: 'muted', style: 'margin:0;text-align:center' }, '友だちに通知はされません。まずは無料で試せます。')),
+        el('div', { class: 'card' },
+          el('strong', {}, '参加者の方へ'),
+          el('p', { class: 'muted', style: 'margin:4px 0 0' }, '出欠のお返事は、幹事さんから送られたリンクからお願いします。ログインは要りません。')),
+        el('p', { class: 'muted center', style: 'margin-top:16px;font-size:14px' }, el('a', { href: 'install.html' }, 'あとでOK：ホーム画面への追加方法')),
         legalLinks())));
     return;
   }
@@ -701,7 +712,10 @@ async function viewEvents() {
       ? evs.map((e) => el('a', { class: 'card link', href: '#/event/' + e.id },
         el('strong', {}, e.name),
         el('div', { class: 'muted' }, dateLabel(e) + (e.course_name ? ' ・ ' + e.course_name : ''))))
-      : el('p', { class: 'muted' }, 'まだコンペがありません。「新規作成」から始めましょう。')
+      : el('div', { class: 'card', style: 'padding:18px 16px' },
+        el('p', { style: 'font-size:19px;font-weight:700;margin:0 0 6px' }, 'まず、コンペを作りましょう'),
+        el('p', { class: 'muted', style: 'margin:0 0 14px' }, 'コンペ名だけでも作れます。日にちや料金は、あとから足せます。作ったあとは、画面が次にやることを案内します。'),
+        el('a', { class: 'btn pri block', style: 'font-size:18px;padding:16px 10px;min-height:56px', href: '#/event/new' }, 'コンペを作る'))
   ];
 }
 
