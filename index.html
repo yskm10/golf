@@ -1005,7 +1005,7 @@ async function viewUnanswered(id) {
 /* ====== 次にやること・進捗・ガイド（2026-12-18） ====== */
 // 状態判定は純粋関数。d: {datePoll,eventDate,today,closed,joined,answered,unanswered,hasGroups,hasScores,hasWinners}
 function nextStepIndex(d) {
-  if (d.datePoll) return 0;
+  if (d.datePoll && !d.eventDate) return 0; // 開催日が決まっていれば候補日手順は出さない
   if (d.hasWinners && d.eventDate && d.eventDate < d.today) return 9;
   if (d.hasWinners) return 8;
   if (d.hasScores) return 7;
@@ -1420,9 +1420,15 @@ async function viewEvent(id) {
   const todayStr = (() => { const d = new Date(); const q = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${q(d.getMonth() + 1)}-${q(d.getDate())}`; })();
   const autoStep = nextStepIndex({ datePoll: !!ev.date_poll, eventDate: ev.event_date, today: todayStr, closed, joined: joined.length, answered: entries.length, unanswered, hasGroups, hasScores, hasWinners });
   const ovKey = 'golf_next_step_' + id;
+  // そのコンペで不要な手順は手順列自体から外す（戻る先にも含めない）
+  // 開催日が決まっていれば候補日手順(0)は不要。候補日調整中は日程決定(0)だけ。
+  const pollUndecided = !!ev.date_poll && !ev.event_date;
+  const minStep = ev.event_date ? 1 : 0;
+  const maxStep = pollUndecided ? 0 : NEXT_STEPS.length - 1;
   let step = autoStep;
   const ovParts = String(ls.get(ovKey) || '').split(':').map((x) => parseInt(x, 10));
-  if (ovParts.length === 2 && ovParts[1] === autoStep && ovParts[0] >= 0 && ovParts[0] < NEXT_STEPS.length) step = ovParts[0];
+  if (ovParts.length === 2 && ovParts[1] === autoStep && ovParts[0] >= minStep && ovParts[0] <= maxStep) step = ovParts[0];
+  step = Math.min(maxStep, Math.max(minStep, step));
   const st = NEXT_STEPS[step];
   const heading = st.h || (step === 2 ? `参加${joined.length}人・未回答${unanswered}人` : `参加は${joined.length}人です`);
   const subText = [
@@ -1453,8 +1459,8 @@ async function viewEvent(id) {
     el('div', { class: 'nx-links' },
       step === 2 && el('a', { href: `#/event/${id}/unanswered` }, 'LINEで返事をもらった人を入れる'),
       step === 2 && ev.form_open && el('button', { onclick: () => guard(async () => { must(await sb.from('events').update({ form_open: false }).eq('id', id)); ls.del(ovKey); refresh(); }) }, '締め切る'),
-      step > 0 && el('button', { onclick: () => setStep(step - 1) }, '前の手順に戻る'),
-      step < NEXT_STEPS.length - 1 && el('button', { onclick: () => setStep(step + 1) }, 'この手順を飛ばす'),
+      step > minStep && el('button', { onclick: () => setStep(step - 1) }, '前の手順に戻る'),
+      step < maxStep && el('button', { onclick: () => setStep(step + 1) }, 'この手順を飛ばす'),
       el('button', { onclick: () => { ls.del('golf_guide_done'); maybeStartGuide(); } }, '使い方ガイド')));
   setTimeout(maybeStartGuide, 50);
 
