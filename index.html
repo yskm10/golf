@@ -874,16 +874,7 @@ async function viewEventForm(id) {
       readMsg.textContent = '読み取りました。内容を確認して、違うところは直してください。' + usageNote(j);
     } catch (e) { readMsg.textContent = ''; throw e; } finally { pasteBtn.disabled = false; readBtn.disabled = false; }
   }) }, '📋 貼り付けた文章から読み取る');
-  return [
-    el('h2', {}, id ? 'コンペを編集' : '新しいコンペ'),
-    el('div', { class: 'card' },
-      !id && el('div', {}, readBtn, quotaLine(), readMsg, slotInfo, fileIn,
-        el('p', { class: 'muted' }, '予約確認画面のスクショを何枚でも選べます（8枚まで）。読み取った内容は入力欄に入るだけで、保存は「保存」を押したときです。'),
-        el('label', {}, 'または、文章を貼り付けて読み取る'), pasteIn, el('p', {}, pasteBtn), modelPicker('booking')),
-      el('label', {}, 'コンペ名'), name,
-      el('label', { class: 'chk' }, poll, '日程・ゴルフ場が未定（候補日で参加者に調整してもらう）'),
-      pollBox, dateRow,
-      el('label', {}, 'ゴルフ場'), course,
+  const optionalFields = [
       el('label', {}, '組数の目安'), groups,
       el('label', {}, 'プレーフィー（1人あたり・円）'), fee,
       el('label', {}, 'コンペ費（1人あたり・円）'), compeFee, totalView,
@@ -899,9 +890,9 @@ async function viewEventForm(id) {
       el('label', { class: 'chk' }, showPart, '参加者一覧を公開する（出欠フォームを開いた人に、参加確定者の名前と人数を見せる）'),
       el('div', { class: 'muted', style: 'font-size:12px;margin-bottom:8px' }, '欠席・未回答の人は出ません。ONにすると、名前を知っている人が、他人の名前で回答しやすくなります（名前が名簿と合えば、そのまま反映されるため）。出欠を締め切ると、一覧も出なくなります。日程調整中は出ません。'),
       el('label', {}, '出欠の締切（空欄なら締切なし）'), deadline,
-      el('p', { class: 'muted' }, 'スタート時間の枠は、コンペを作ったあとに、コンペ画面で登録します。ニアピン・ドラコンのホールは当日に入力できるようにします（後のステップで追加）。')),
-    el('button', {
-      class: 'btn pri block', onclick: () => guard(async () => {
+      el('p', { class: 'muted' }, 'スタート時間の枠は、コンペを作ったあとに、コンペ画面で登録します。ニアピン・ドラコンのホールは当日に入力できるようにします（後のステップで追加）。')
+  ];
+  const doSave = () => guard(async () => {
         if (!name.value.trim()) return toast('コンペ名を入力してください');
         const cands = candDates.filter((c) => c.date);
         if (poll.checked) {
@@ -953,8 +944,26 @@ async function viewEventForm(id) {
           }
           location.hash = '#/event/' + row.id;
         }
-      })
-    }, '保存'),
+  });
+  const saveBtn = (label) => el('button', { class: 'btn pri block', style: 'font-size:18px;padding:16px 10px;min-height:56px', onclick: doSave }, label);
+  return [
+    el('h2', {}, id ? 'コンペを編集' : '新しいコンペ'),
+    !id && el('p', { style: 'font-size:17px;font-weight:700;margin:4px 0 10px' }, 'まず、コンペ名だけで作れます。日にち・料金などは、あとから足せます。'),
+    el('div', { class: 'card' },
+      el('label', {}, 'コンペ名（これだけ必須）'), name,
+      el('label', { class: 'chk' }, poll, '日程・ゴルフ場が未定（候補日で参加者に調整してもらう）'),
+      pollBox, dateRow,
+      el('label', {}, 'ゴルフ場（決まっていれば）'), course,
+      !id && el('p', {}, saveBtn('この内容でコンペを作る')),
+      !id && el('details', { style: 'margin-top:14px' },
+        el('summary', { style: 'font-size:16px;font-weight:700;padding:10px 0' }, '予約画面の写真から自動で入れる（分かる人向け）'),
+        el('div', {}, readBtn, quotaLine(), readMsg, slotInfo, fileIn,
+          el('p', { class: 'muted' }, '予約確認画面のスクショを何枚でも選べます（8枚まで）。読み取った内容は入力欄に入るだけで、保存は「保存」を押したときです。'),
+          el('label', {}, 'または、文章を貼り付けて読み取る'), pasteIn, el('p', {}, pasteBtn), modelPicker('booking'))),
+      id ? optionalFields : el('details', { style: 'margin-top:14px' },
+        el('summary', { style: 'font-size:16px;font-weight:700;padding:10px 0' }, '料金・注意事項など（あとでOK）'),
+        optionalFields)),
+    saveBtn(id ? '保存' : 'この内容でコンペを作る'),
     el('p', {}, el('a', { class: 'btn block', href: id ? '#/event/' + id : '#/events' }, 'キャンセル')),
     id && el('p', {}, el('button', {
       class: 'btn bad block', onclick: () => guard(async () => {
