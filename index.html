@@ -1034,9 +1034,10 @@ function progressBar(pg) {
     labels.map((t, i) => el('div', { class: 'pg' + (i < pg ? ' done' : i === pg ? ' now' : '') },
       el('i', {}, i < pg ? '✓' : String(i + 1)), t)));
 }
-// ガイドツアー（スポットライト）。steps: [{sel, text|text(t), next}]。対象を実際に押したら次へ。
+// ガイドツアー（スポットライト）。steps: [{sel, text|text(t), next}]。進むのは吹き出しの「次へ」だけ。
+// 主ボタンを押して別画面へ遷移してもその手順は完了扱いにせず、戻ってきたら同じ手順で再表示する。
 // ガイド中は手順の移動（戻る/飛ばす/状態変化）に追従し、対象を新しい主ボタンへ移す。
-// 消えるのは「ガイドをやめる」と全手順完了のときだけ。暗部タップや他操作では消えない。
+// 消えるのは「ガイドをやめる」と最終手順の「終わる」を押したときだけ。画面遷移・戻る・状態変化では完了記録を書かない。
 // コンペ詳細を離れたら覆いを隠し、戻ってきたら同じ手順から再開する。
 let guideState = null;
 function endGuide(markDone) {
@@ -1055,11 +1056,21 @@ function startGuide(steps) {
   for (let i = 0; i < 4; i++) { const d = el('div', { class: 'guide-dark' }); nodes.push(d); document.body.append(d); }
   const ring = el('div', { class: 'guide-ring' }); nodes.push(ring); document.body.append(ring);
   const bubble = el('div', { class: 'guide-bubble' }); nodes.push(bubble); document.body.append(bubble);
-  let idx = 0, lastLabel = null;
+  let idx = 0, lastLabel = null, bubbleOnly = false;
   const setVisible = (v) => nodes.forEach((n) => { n.style.display = v ? '' : 'none'; });
   const repos = () => {
+    if (!guideState || idx >= steps.length) return; // 終了後に残ったタイマー対策
     const t = document.querySelector(steps[idx].sel);
-    if (!t) { setVisible(false); return; } // 詳細画面を離れている間は隠すだけ（終了しない）
+    if (!t) {
+      // 詳細画面を離れている間は隠すだけ（終了しない）。対象が無い最終手順では吹き出しだけ残す
+      if (bubbleOnly) {
+        nodes.forEach((n) => { n.style.display = n === bubble ? '' : 'none'; });
+        bubble.style.left = Math.max(12, (innerWidth - Math.min(320, innerWidth - 24)) / 2) + 'px';
+        bubble.style.top = Math.max(12, innerHeight - bubble.offsetHeight - 24) + 'px';
+      } else setVisible(false);
+      return;
+    }
+    bubbleOnly = false;
     setVisible(true);
     const r = t.getBoundingClientRect(), pad = 6;
     const x = Math.max(0, r.left - pad), y = Math.max(0, r.top - pad);
@@ -1076,11 +1087,26 @@ function startGuide(steps) {
   };
   const bubbleText = (t) => typeof steps[idx].text === 'function' ? steps[idx].text(t) : steps[idx].text;
   const show = (scroll) => {
+    if (idx >= steps.length) return;
     const t = document.querySelector(steps[idx].sel);
     if (!t) {
-      if (idx >= steps.length - 1 && document.querySelector('[data-guide="next-btn"]')) { endGuide(true); return; }
+      // 対象が無い画面（遷移先など）では隠すだけ。完了扱いにしない
+      // 最終手順で詳細画面に戻っているのに「その他の操作」が無い場合だけ、吹き出しで「終わる」を出す
+      if (idx >= steps.length - 1 && document.querySelector('[data-guide="next-btn"]')) {
+        if (bubbleOnly && lastLabel === steps[idx].text) { repos(); return; } // 再描画の繰り返し防止
+        bubbleOnly = true;
+        lastLabel = steps[idx].text;
+        bubble.replaceChildren(
+          el('div', {}, lastLabel),
+          el('button', { class: 'btn pri block', style: 'margin-top:10px', onclick: () => endGuide(true) }, steps[idx].next || '終わる'),
+          el('button', { class: 'gb-skip', onclick: () => endGuide(true) }, 'ガイドをやめる'));
+        requestAnimationFrame(repos);
+        return;
+      }
+      bubbleOnly = false;
       setVisible(false); return;
     }
+    bubbleOnly = false;
     lastLabel = bubbleText(t);
     bubble.replaceChildren(
       el('div', {}, lastLabel),
@@ -1094,22 +1120,13 @@ function startGuide(steps) {
   const observer = new MutationObserver(() => {
     if (!guideState) return;
     const t = document.querySelector(steps[idx].sel);
-    if (!t) {
-      if (idx >= steps.length - 1 && document.querySelector('[data-guide="next-btn"]')) { endGuide(true); return; }
-      setVisible(false); return;
-    }
-    if (bubbleText(t) !== lastLabel) show(false); else repos();
+    if (!t) { show(false); return; } // 遷移中は隠すだけ。戻ってきたら同じ手順で再表示される
+    if (bubbleOnly || bubbleText(t) !== lastLabel) show(false); else repos();
   });
   observer.observe(document.body, { childList: true, subtree: true });
-  const onClick = (e) => {
-    if (e.target.closest('.guide-bubble')) return;
-    const t = document.querySelector(steps[idx].sel);
-    if (t && (e.target === t || t.contains(e.target))) {
-      idx++;
-      if (idx >= steps.length) { setTimeout(() => endGuide(true), 50); }
-      else setTimeout(() => show(true), 350);
-    }
-    // 別の操作（前の手順に戻る/この手順を飛ばす等）では消さない。対象の差し替えはobserverが追従する
+  const onClick = () => {
+    // 主ボタンを押して遷移しても手順は進めない・完了にしない。戻ってきたらobserverが同じ手順で再表示する。
+    // 進むのは吹き出しの「次へ」だけ。消えるのは「ガイドをやめる」と最終手順の「終わる」だけ。
   };
   guideState = { nodes, repos, onClick, observer };
   window.addEventListener('scroll', repos, true);
@@ -1124,7 +1141,7 @@ function maybeStartGuide() {
     if (!document.querySelector('[data-guide="next-btn"]')) return;
     startGuide([
       { sel: '[data-guide="progress"]', text: 'ここで、今どこまで進んだかが分かります。', next: '次へ' },
-      { sel: '[data-guide="next-btn"]', text: (t) => `次にやることは、この大きなボタン1つです。今は「${t.textContent.trim()}」です。押してみてください。手順を戻したり飛ばしたりしても、ガイドは付いてきます。` },
+      { sel: '[data-guide="next-btn"]', text: (t) => `次にやることは、この大きなボタン1つです。今は「${t.textContent.trim()}」です。押して別の画面へ行っても、戻ってくればガイドはここで待っています。手順を戻したり飛ばしたりしても付いてきます。`, next: '次へ' },
       { sel: '[data-guide="other"]', text: 'その他の操作はここにまとまっています。必要なときだけ開いてください。', next: '終わる' }
     ]);
   }, 600);
