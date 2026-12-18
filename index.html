@@ -103,7 +103,7 @@ table.pt th{background:#eee}
 .progress .pg.done i{background:var(--g);border-color:var(--g);color:#fff}
 .progress .pg.now{color:var(--g);font-weight:700}
 .progress .pg.now i{border-color:var(--g);color:var(--g);box-shadow:0 0 0 3px var(--g2)}
-.guide-dark{position:fixed;background:rgba(0,0,0,.55);z-index:900}
+.guide-dark{position:fixed;background:rgba(0,0,0,.55);z-index:900;pointer-events:none}
 .guide-ring{position:fixed;border:3px solid #f9a825;border-radius:12px;z-index:901;pointer-events:none;box-shadow:0 0 0 4px rgba(249,168,37,.35)}
 .guide-bubble{position:fixed;z-index:902;background:#fff;border-radius:12px;padding:12px 14px;max-width:min(320px,calc(100vw - 24px));box-shadow:0 6px 24px rgba(0,0,0,.3);font-size:16px}
 .guide-bubble .gb-skip{display:block;margin-top:8px;color:var(--mu);font-size:14px;background:none;border:0;padding:6px 0;cursor:pointer;text-decoration:underline;font-family:inherit}
@@ -558,7 +558,7 @@ async function init() {
   if (state.user) authClient().rpc('claim_team', { p_token: state.token }).then(() => {}, () => {});
   if (!state.listening) {
     state.listening = true;
-    window.addEventListener('hashchange', () => { if (typeof endGuide === 'function') endGuide(true); routeAdmin(); });
+    window.addEventListener('hashchange', () => { routeAdmin(); });
     // 戻る操作（左スワイプ）で、アプリの最初の画面より前（ログイン処理の途中ページなど）へ戻ってエラーにならないよう、ここを履歴の先頭にする
     try {
       history.replaceState({ guardRoot: true }, '', location.href);
@@ -1034,7 +1034,10 @@ function progressBar(pg) {
     labels.map((t, i) => el('div', { class: 'pg' + (i < pg ? ' done' : i === pg ? ' now' : '') },
       el('i', {}, i < pg ? '✓' : String(i + 1)), t)));
 }
-// ガイドツアー（スポットライト）。steps: [{sel, text}]。対象を実際に押したら次へ。
+// ガイドツアー（スポットライト）。steps: [{sel, text|text(t), next}]。対象を実際に押したら次へ。
+// ガイド中は手順の移動（戻る/飛ばす/状態変化）に追従し、対象を新しい主ボタンへ移す。
+// 消えるのは「ガイドをやめる」と全手順完了のときだけ。暗部タップや他操作では消えない。
+// コンペ詳細を離れたら覆いを隠し、戻ってきたら同じ手順から再開する。
 let guideState = null;
 function endGuide(markDone) {
   if (!guideState) return;
@@ -1042,19 +1045,22 @@ function endGuide(markDone) {
   window.removeEventListener('scroll', guideState.repos, true);
   window.removeEventListener('resize', guideState.repos);
   document.removeEventListener('click', guideState.onClick, true);
+  if (guideState.observer) guideState.observer.disconnect();
   guideState = null;
   if (markDone) ls.set('golf_guide_done', '1');
 }
 function startGuide(steps) {
   endGuide(false);
   const nodes = [];
-  for (let i = 0; i < 4; i++) { const d = el('div', { class: 'guide-dark', onclick: () => endGuide(true) }); nodes.push(d); document.body.append(d); }
+  for (let i = 0; i < 4; i++) { const d = el('div', { class: 'guide-dark' }); nodes.push(d); document.body.append(d); }
   const ring = el('div', { class: 'guide-ring' }); nodes.push(ring); document.body.append(ring);
   const bubble = el('div', { class: 'guide-bubble' }); nodes.push(bubble); document.body.append(bubble);
-  let idx = 0;
+  let idx = 0, lastLabel = null;
+  const setVisible = (v) => nodes.forEach((n) => { n.style.display = v ? '' : 'none'; });
   const repos = () => {
     const t = document.querySelector(steps[idx].sel);
-    if (!t) { endGuide(true); return; }
+    if (!t) { setVisible(false); return; } // 詳細画面を離れている間は隠すだけ（終了しない）
+    setVisible(true);
     const r = t.getBoundingClientRect(), pad = 6;
     const x = Math.max(0, r.left - pad), y = Math.max(0, r.top - pad);
     const w = r.width + pad * 2, h = r.height + pad * 2;
@@ -1068,42 +1074,58 @@ function startGuide(steps) {
     const below = y + h + 12;
     bubble.style.top = (below + bubble.offsetHeight < innerHeight - 8 ? below : Math.max(12, y - bubble.offsetHeight - 12)) + 'px';
   };
-  const show = () => {
+  const bubbleText = (t) => typeof steps[idx].text === 'function' ? steps[idx].text(t) : steps[idx].text;
+  const show = (scroll) => {
     const t = document.querySelector(steps[idx].sel);
-    if (!t) { endGuide(true); return; }
+    if (!t) {
+      if (idx >= steps.length - 1 && document.querySelector('[data-guide="next-btn"]')) { endGuide(true); return; }
+      setVisible(false); return;
+    }
+    lastLabel = bubbleText(t);
     bubble.replaceChildren(
-      el('div', {}, steps[idx].text),
-      steps[idx].next && el('button', { class: 'btn pri block', style: 'margin-top:10px', onclick: () => { idx++; if (idx >= steps.length) endGuide(true); else show(); } }, steps[idx].next),
+      el('div', {}, lastLabel),
+      steps[idx].next && el('button', { class: 'btn pri block', style: 'margin-top:10px', onclick: () => { idx++; if (idx >= steps.length) endGuide(true); else show(true); } }, steps[idx].next),
       el('button', { class: 'gb-skip', onclick: () => endGuide(true) }, 'ガイドをやめる'));
-    t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (scroll) t.scrollIntoView({ block: 'center', behavior: 'smooth' });
     requestAnimationFrame(repos);
     setTimeout(repos, 350);
   };
+  // 手順移動や再描画で対象ボタンが差し替わったら、スポットライトと文言を追従させる
+  const observer = new MutationObserver(() => {
+    if (!guideState) return;
+    const t = document.querySelector(steps[idx].sel);
+    if (!t) {
+      if (idx >= steps.length - 1 && document.querySelector('[data-guide="next-btn"]')) { endGuide(true); return; }
+      setVisible(false); return;
+    }
+    if (bubbleText(t) !== lastLabel) show(false); else repos();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
   const onClick = (e) => {
     if (e.target.closest('.guide-bubble')) return;
     const t = document.querySelector(steps[idx].sel);
     if (t && (e.target === t || t.contains(e.target))) {
       idx++;
       if (idx >= steps.length) { setTimeout(() => endGuide(true), 50); }
-      else setTimeout(show, 350);
-    } else {
-      endGuide(true); // 別の操作をしたら静かに終了し、次回からは出さない
+      else setTimeout(() => show(true), 350);
     }
+    // 別の操作（前の手順に戻る/この手順を飛ばす等）では消さない。対象の差し替えはobserverが追従する
   };
-  guideState = { nodes, repos, onClick };
+  guideState = { nodes, repos, onClick, observer };
   window.addEventListener('scroll', repos, true);
   window.addEventListener('resize', repos);
   document.addEventListener('click', onClick, true);
-  show();
+  show(true);
 }
 function maybeStartGuide() {
   if (guideState || ls.get('golf_guide_done')) return;
   setTimeout(() => {
+    if (guideState || ls.get('golf_guide_done')) return;
     if (!document.querySelector('[data-guide="next-btn"]')) return;
     startGuide([
       { sel: '[data-guide="progress"]', text: 'ここで、今どこまで進んだかが分かります。', next: '次へ' },
-      { sel: '[data-guide="next-btn"]', text: '次にやることは、この大きなボタン1つです。押してみてください。' },
-      { sel: '[data-guide="other"]', text: 'その他の操作はここにまとまっています。必要なときだけ開いてください。' }
+      { sel: '[data-guide="next-btn"]', text: (t) => `次にやることは、この大きなボタン1つです。今は「${t.textContent.trim()}」です。押してみてください。手順を戻したり飛ばしたりしても、ガイドは付いてきます。` },
+      { sel: '[data-guide="other"]', text: 'その他の操作はここにまとまっています。必要なときだけ開いてください。', next: '終わる' }
     ]);
   }, 600);
 }
